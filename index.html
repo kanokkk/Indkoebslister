@@ -44,6 +44,10 @@
     .item-left { display: flex; align-items: center; gap: 10px; flex: 1; flex-wrap: wrap; }
     .item-left input[type="checkbox"] { width: 22px; height: 22px; accent-color: var(--success); cursor: pointer; }
     .item-name { font-size: 1rem; font-weight: 500; }
+    .item-count { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+    .item-count button { width: 32px; height: 32px; padding: 0; background: #e5e7eb; color: var(--text); font-size: 1.1rem; }
+    .item-count button:disabled { opacity: 0.45; }
+    .item-count-value { min-width: 20px; text-align: center; font-weight: 700; }
     .badge { font-size: 0.75rem; padding: 2px 8px; border-radius: 6px; background: #eff6ff; color: #1d4ed8; font-weight: 600; }
     .badge.store { background: #f0fdf4; color: #15803d; }
     .delete-btn { background: transparent; color: var(--muted); padding: 4px 8px; font-size: 1rem; }
@@ -182,6 +186,6 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="supabase-config.js"></script>
-  <script src="app.js?v=5"></script>
+  <script src="app.js?v=6"></script>
 </body>
 </html>

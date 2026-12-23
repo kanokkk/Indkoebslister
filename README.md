@@ -5,7 +5,7 @@ En dansk indkøbsliste med login, delte lister og AI-hjælp. Siden hostes som st
 ## Opsætning af Supabase
 
 1. Opret et Supabase-projekt.
-2. Kør SQL-filen `supabase/migrations/20261223000000_shared_shopping_lists.sql` i Supabase SQL Editor.
+2. Kør SQL-filerne i `supabase/migrations/` i rækkefølge i Supabase SQL Editor. Hvis det oprindelige databaseskema allerede er installeret, kør den nye migration `20261223121500_add_grocery_item_count.sql`.
 3. I Supabase **Authentication → URL Configuration**, angiv `https://kanokkk.github.io/Indkoebslister/` som Site URL, og tillad samme URL under Redirect URLs.
 4. Kopiér projektets Project URL og publishable/anon key fra API-indstillingerne ind i `supabase-config.js`. Denne nøgle er beregnet til klienten; læg aldrig `service_role`-nøglen i filen.
 5. Installér Supabase CLI, log ind, og link projektet. Udrul derefter invitationsfunktionen:
