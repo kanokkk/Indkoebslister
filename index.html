@@ -6,43 +6,36 @@
   <meta name="theme-color" content="#1a73e8" />
   <title>AI Indkøbsassistent</title>
   <style>
-    :root {
-      --bg: #f4f6f8; --card: #ffffff; --primary: #1a73e8;
-      --text: #1f2937; --muted: #6b7280; --border: #e5e7eb;
-      --danger: #dc2626; --success: #16a34a;
-    }
+    :root { --bg: #f4f6f8; --card: #fff; --primary: #1a73e8; --text: #1f2937; --muted: #6b7280; --border: #e5e7eb; --danger: #dc2626; --success: #16a34a; }
     * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     body { margin: 0; background: var(--bg); color: var(--text); padding: 16px; max-width: 680px; margin-inline: auto; }
     header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
     h1 { font-size: 1.35rem; margin: 0; }
     .actions { display: flex; gap: 6px; }
     button { border: none; border-radius: 8px; padding: 9px 12px; font-size: 0.9rem; font-weight: 600; cursor: pointer; }
-    button:disabled { opacity: 0.65; cursor: wait; }
     .btn-primary { background: var(--primary); color: #fff; }
     .btn-secondary { background: #e5e7eb; color: var(--text); }
     .btn-danger { background: #fee2e2; color: var(--danger); }
     .btn-mic { background: #fef3c7; color: #b45309; font-size: 1.1rem; }
     .btn-mic.listening { background: var(--danger); color: #fff; }
-
     .card { background: var(--card); padding: 14px; border-radius: 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); margin-bottom: 14px; }
     .input-row { display: flex; gap: 8px; }
-    input[type="text"], input[type="password"] { width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 1rem; }
+    input[type="text"], input[type="password"] { width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 1rem; }
     .hint { font-size: 0.8rem; color: var(--muted); margin: 8px 0 0; }
     .settings-box { display: none; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
     .settings-box.open { display: block; }
-
     .filter-bar { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 8px; margin-bottom: 10px; }
     .chip { padding: 6px 12px; border-radius: 999px; background: #e5e7eb; font-size: 0.85rem; cursor: pointer; white-space: nowrap; }
     .chip.active { background: var(--primary); color: #fff; }
-
     .category-title { font-size: 0.95rem; font-weight: 700; color: var(--primary); margin: 0 0 8px; border-bottom: 1px solid var(--border); padding-bottom: 4px; }
     .item { display: flex; align-items: center; justify-content: space-between; padding: 9px 0; border-bottom: 1px solid #f3f4f6; gap: 10px; }
     .item:last-child { border-bottom: none; }
     .item-left { display: flex; align-items: center; gap: 10px; flex: 1; flex-wrap: wrap; }
     .item-left input[type="checkbox"] { width: 22px; height: 22px; accent-color: var(--success); cursor: pointer; }
+    .item-name { font-size: 1rem; font-weight: 500; }
     .badge { font-size: 0.75rem; padding: 2px 8px; border-radius: 6px; background: #eff6ff; color: #1d4ed8; font-weight: 600; }
     .badge.store { background: #f0fdf4; color: #15803d; }
-    .delete-btn { background: transparent; color: var(--muted); padding: 4px 8px; }
+    .delete-btn { background: transparent; color: var(--muted); padding: 4px 8px; font-size: 1rem; }
     .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: #1f2937; color: #fff; padding: 10px 18px; border-radius: 999px; font-size: 0.9rem; opacity: 0; pointer-events: none; transition: 0.25s; z-index: 99; }
     .toast.show { opacity: 1; }
   </style>
@@ -51,276 +44,145 @@
   <header>
     <h1>🛒 AI Indkøb</h1>
     <div class="actions">
-      <button class="btn-secondary" id="settingsToggle" title="AI-indstillinger" aria-label="AI-indstillinger">⚙️</button>
-      <button class="btn-secondary" id="copyButton" title="Kopiér Markdown" aria-label="Kopiér Markdown">📋</button>
-      <button class="btn-danger" id="clearButton">Tøm</button>
+      <button class="btn-secondary" id="settingsBtn">⚙️</button>
+      <button class="btn-secondary" id="copyBtn">📋</button>
+      <button class="btn-danger" id="clearBtn">Tøm</button>
     </div>
   </header>
-
   <div class="card">
     <div class="input-row">
-      <input type="text" id="commandInput" placeholder="Sig eller skriv hvad som helst..." aria-label="Din besked" />
-      <button class="btn-mic" id="micBtn" title="Start stemmeinput" aria-label="Start stemmeinput">🎤</button>
+      <input type="text" id="commandInput" placeholder="Sig eller skriv hvad som helst..." />
+      <button class="btn-mic" id="micBtn">🎤</button>
       <button class="btn-primary" id="runBtn">Kør</button>
     </div>
-    <p class="hint">F.eks. <em>"Jeg skal lave lasagne, tilføj ingredienser"</em> eller <em>"Ændr mælk til 2 liter fra Lidl"</em></p>
-
+    <p class="hint">F.eks. "Vi skal have lasagne til aftensmad" eller "Ændr mælk til 2 liter fra Lidl"</p>
     <div class="settings-box" id="settingsBox">
-      <label for="apiKeyInput" style="font-size:0.85rem;font-weight:600;">Google Gemini API-nøgle (gemmes kun på din telefon):</label>
+      <label style="font-size:0.85rem;font-weight:600;">Google Gemini API-nøgle:</label>
       <div class="input-row" style="margin-top:6px;">
-        <input type="password" id="apiKeyInput" placeholder="Indsæt Gemini API-nøgle..." autocomplete="off" />
-        <button class="btn-primary" id="saveApiKeyButton">Gem</button>
+        <input type="password" id="apiKeyInput" placeholder="Indsæt AIzaSy..." />
+        <button class="btn-primary" id="saveKeyBtn">Gem</button>
       </div>
     </div>
   </div>
-
   <div class="filter-bar" id="storeFilters"></div>
   <div id="listContainer"></div>
-  <div class="toast" id="toast" role="status" aria-live="polite"></div>
-
-  <script>
-    const CATEGORIES = [
-      "Frugt og grønt", "Brød og bageri", "Kød, fisk og pålæg",
-      "Mejeri, æg og køl", "Kolonial og konserves", "Krydderier, olie og bagevarer",
-      "Kaffe, te og drikkevarer", "Slik og snacks", "Frostvarer",
-      "Husholdning og rengøring", "Personlig pleje", "Dyreartikler", "Øvrige varer"
-    ];
-
-    const storedItems = localStorage.getItem("grocery_items");
-    let items = storedItems ? JSON.parse(storedItems) : [
-      { id: 1, name: "Bananer", qty: "", store: "", category: "Frugt og grønt" },
-      { id: 2, name: "Mælk", qty: "", store: "", category: "Mejeri, æg og køl" }
-    ];
+  <div class="toast" id="toast"></div>
+   <script>
+    const CATEGORIES = ["Frugt og grønt","Brød og bageri","Kød, fisk og pålæg","Mejeri, æg og køl","Kolonial og konserves","Krydderier, olie og bagevarer","Kaffe, te og drikkevarer","Slik og snacks","Frostvarer","Husholdning og rengøring","Personlig pleje","Dyreartikler","Øvrige varer"];
+    let items = JSON.parse(localStorage.getItem("grocery_items")) || [{id:1,name:"Bananer",qty:"",store:"",category:"Frugt og grønt"},{id:2,name:"Mælk",qty:"",store:"",category:"Mejeri, æg og køl"}];
     let apiKey = localStorage.getItem("gemini_api_key") || "";
     let activeStoreFilter = "Alle";
-    let toastTimer;
-    let recognition;
 
     document.getElementById("apiKeyInput").value = apiKey;
-    document.getElementById("settingsToggle").addEventListener("click", toggleSettings);
-    document.getElementById("copyButton").addEventListener("click", copyMarkdown);
-    document.getElementById("clearButton").addEventListener("click", clearAll);
-    document.getElementById("micBtn").addEventListener("click", toggleVoice);
-    document.getElementById("runBtn").addEventListener("click", handleCommand);
-    document.getElementById("saveApiKeyButton").addEventListener("click", saveApiKey);
-    document.getElementById("commandInput").addEventListener("keydown", event => {
-      if (event.key === "Enter") handleCommand();
-    });
-    document.getElementById("storeFilters").addEventListener("click", event => {
-      const chip = event.target.closest("[data-store]");
-      if (!chip) return;
-      activeStoreFilter = chip.dataset.store;
-      render();
-    });
-    document.getElementById("listContainer").addEventListener("change", event => {
-      const checkbox = event.target.closest("[data-item-id]");
-      if (checkbox) toggleItem(Number(checkbox.dataset.itemId));
-    });
-    document.getElementById("listContainer").addEventListener("click", event => {
-      const deleteButton = event.target.closest("[data-delete-id]");
-      if (deleteButton) deleteItem(Number(deleteButton.dataset.deleteId));
-    });
-
-    function escapeHtml(value) {
-      return String(value).replace(/[&<>"']/g, char => ({
-        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
-      })[char]);
-    }
-
-    function toggleSettings() {
-      document.getElementById("settingsBox").classList.toggle("open");
-    }
-
-    function saveApiKey() {
+    document.getElementById("settingsBtn").onclick = () => document.getElementById("settingsBox").classList.toggle("open");
+    document.getElementById("saveKeyBtn").onclick = () => {
       apiKey = document.getElementById("apiKeyInput").value.trim();
       localStorage.setItem("gemini_api_key", apiKey);
       document.getElementById("settingsBox").classList.remove("open");
       showToast("API-nøgle gemt!");
-    }
+    };
+    document.getElementById("copyBtn").onclick = copyMarkdown;
+    document.getElementById("clearBtn").onclick = () => { if(confirm("Tøm hele listen?")) { items = []; save(); } };
+    document.getElementById("runBtn").onclick = handleCommand;
+    document.getElementById("micBtn").onclick = toggleVoice;
+    document.getElementById("commandInput").onkeydown = (e) => { if(e.key === "Enter") handleCommand(); };
 
-    function save() {
-      localStorage.setItem("grocery_items", JSON.stringify(items));
-      render();
-    }
-
-    function showToast(message) {
-      const toast = document.getElementById("toast");
-      toast.textContent = message;
-      toast.classList.add("show");
-      clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => toast.classList.remove("show"), 2600);
+    function save() { localStorage.setItem("grocery_items", JSON.stringify(items)); render(); }
+    function showToast(msg) {
+      const t = document.getElementById("toast");
+      t.textContent = msg; t.classList.add("show");
+      setTimeout(() => t.classList.remove("show"), 2600);
     }
 
     async function handleCommand() {
       const input = document.getElementById("commandInput");
       const raw = input.value.trim();
       if (!raw) return;
+      if (!apiKey) { alert("Tryk på tandhjulet øverst og indsæt din API-nøgle først."); document.getElementById("settingsBox").classList.add("open"); return; }
 
-      if (!apiKey) {
-        alert("Tryk på ⚙️ øverst og indsæt din Google Gemini API-nøgle først.");
-        document.getElementById("settingsBox").classList.add("open");
-        return;
-      }
+      const btn = document.getElementById("runBtn");
+      btn.disabled = true; btn.textContent = "⏳"; input.value = "";
 
-      const button = document.getElementById("runBtn");
-      button.disabled = true;
-      button.textContent = "⏳";
-
-      const prompt = `Du er en dansk indkøbsassistent. Opdater indkøbslisten ud fra brugerens besked.
-Kategorier (brug KUN disse eksakte navne): ${JSON.stringify(CATEGORIES)}
-Nuværende liste: ${JSON.stringify(items)}
-Brugerens besked: "${raw}"
-
-Regler:
-1. Tilføj, opdater eller fjern varer efter brugerens ønske.
-2. Undgå dubletter (slå ental/flertal og stavevarianter sammen og opdater mængde/butik).
-3. Hvis brugeren siger de har købt noget eller vil tømme listen, fjernes varerne helt.
-4. Returner KUN et gyldigt JSON-objekt i dette format (ingen markdown eller forklaring):
-{"items": [{"id": 123, "name": "Varenavn", "qty": "mængde/note", "store": "Butik", "category": "Kategori"}], "message": "Kort bekræftelse på dansk"}`;
+      const prompt = "Du er en dansk indkøbsassistent. Opdater indkøbslisten.\nKategorier: " + JSON.stringify(CATEGORIES) + "\nListe: " + JSON.stringify(items) + "\nBesked: " + JSON.stringify(raw) + '\nReturner KUN JSON: {"items":[{"id":1,"name":"Vare","qty":"","store":"","category":"Kategori"}],"message":"Kort dansk svar"}';
 
       try {
-        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
-        const response = await fetch(endpoint, {
+        const res = await fetch("https://googleapis.com" + encodeURIComponent(apiKey), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: { responseMimeType: "application/json" }
-          })
+          body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseMimeType: "application/json" } })
         });
-        const data = await response.json();
-        if (!response.ok || data.error) {
-          throw new Error(data.error?.message || `Serveren svarede med status ${response.status}.`);
-        }
-        const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (!text) throw new Error("AI'en returnerede ikke et svar.");
-        const reply = JSON.parse(text);
-        if (!Array.isArray(reply.items)) throw new Error("AI-svaret indeholder ikke en gyldig indkøbsliste.");
-        items = reply.items
-          .filter(item => item && typeof item.name === "string" && item.name.trim())
-          .map((item, index) => ({
-            id: Number.isFinite(Number(item.id)) ? Number(item.id) : Date.now() + index,
-            name: item.name.trim(),
-            qty: typeof item.qty === "string" ? item.qty : "",
-            store: typeof item.store === "string" ? item.store : "",
-            category: CATEGORIES.includes(item.category) ? item.category : "Øvrige varer"
-          }));
+        const data = await res.json();
+        if (data.error) throw new Error(data.error.message);
+        const reply = JSON.parse(data.candidates[0].content.parts[0].text);
+        items = reply.items || [];
         save();
-        showToast(typeof reply.message === "string" ? reply.message : "Listen er opdateret!");
-      } catch (error) {
-        alert("Fejl ved AI-kald: " + error.message);
-      } finally {
-        button.disabled = false;
-        button.textContent = "Kør";
-      }
+        showToast(reply.message || "Opdateret!");
+      } catch (err) { alert("Fejl: " + err.message); }
+      finally { btn.disabled = false; btn.textContent = "Kør"; }
     }
 
-    function toggleItem(id) {
-      const item = items.find(entry => entry.id === id);
-      items = items.filter(entry => entry.id !== id);
+    function removeItem(id, bought) {
+      const item = items.find(i => i.id === id);
+      items = items.filter(i => i.id !== id);
       save();
-      if (item) showToast(`✓ Købt: ${item.name}`);
+      if (item && bought) showToast("Købt: " + item.name);
     }
 
-    function deleteItem(id) {
-      items = items.filter(item => item.id !== id);
-      save();
-    }
-
-    function clearAll() {
-      if (confirm("Tøm hele indkøbslisten?")) {
-        items = [];
-        save();
-      }
-    }
-
-    async function copyMarkdown() {
-      let markdown = "# Indkøbsliste\n\n";
-      CATEGORIES.forEach(category => {
-        const categoryItems = items.filter(item => item.category === category);
-        if (categoryItems.length) {
-          markdown += `## ${category}\n` + categoryItems.map(item => {
-            const meta = [item.qty, item.store].filter(Boolean).join(" - ");
-            return `- ${item.name}${meta ? ` (${meta})` : ""}`;
-          }).join("\n") + "\n\n";
+    function copyMarkdown() {
+      let md = "# Indkøbsliste\n\n";
+      CATEGORIES.forEach(cat => {
+        const c = items.filter(i => i.category === cat);
+        if (c.length) {
+          md += "## " + cat + "\n" + c.map(i => "- [ ] " + i.name + ([i.qty,i.store].filter(Boolean).length ? " (" + [i.qty,i.store].filter(Boolean).join(" - ") + ")" : "")).join("\n") + "\n\n";
         }
       });
-
-      try {
-        await navigator.clipboard.writeText(markdown.trim());
-        showToast("Kopieret til udklipsholder!");
-      } catch (error) {
-        showToast("Kunne ikke kopiere. Kontrollér browserens tilladelser.");
-      }
-    }
-
-    function toggleVoice() {
-      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (!SpeechRecognition) {
-        showToast("Stemmeinput understøttes ikke i denne browser.");
-        return;
-      }
-      if (recognition) {
-        recognition.stop();
-        return;
-      }
-
-      recognition = new SpeechRecognition();
-      recognition.lang = "da-DK";
-      recognition.interimResults = false;
-      recognition.onstart = () => document.getElementById("micBtn").classList.add("listening");
-      recognition.onresult = event => {
-        document.getElementById("commandInput").value = event.results[0][0].transcript;
-      };
-      recognition.onerror = () => showToast("Stemmeinput kunne ikke startes.");
-      recognition.onend = () => {
-        recognition = null;
-        document.getElementById("micBtn").classList.remove("listening");
-      };
-      recognition.start();
+      navigator.clipboard.writeText(md.trim());
+      showToast("Kopieret som Markdown!");
     }
 
     function render() {
-      const stores = [...new Set(items.map(item => item.store).filter(Boolean))];
-      if (activeStoreFilter !== "Alle" && !stores.includes(activeStoreFilter)) {
-        activeStoreFilter = "Alle";
-      }
-      const filters = ["Alle", ...stores];
-      document.getElementById("storeFilters").innerHTML = stores.length
-        ? filters.map(store => `<div class="chip ${activeStoreFilter === store ? "active" : ""}" data-store="${escapeHtml(store)}">${escapeHtml(store)}</div>`).join("")
-        : "";
+      const fb = document.getElementById("storeFilters"); fb.innerHTML = "";
+      const stores = ["Alle", ...new Set(items.map(i => i.store).filter(Boolean))];
+      if (stores.length > 1) stores.forEach(s => {
+        const chip = document.createElement("div");
+        chip.className = "chip" + (activeStoreFilter === s ? " active" : "");
+        chip.textContent = s; chip.onclick = () => { activeStoreFilter = s; render(); };
+        fb.appendChild(chip);
+      });
 
-      const container = document.getElementById("listContainer");
-      const filtered = activeStoreFilter === "Alle"
-        ? items
-        : items.filter(item => item.store === activeStoreFilter);
+      const box = document.getElementById("listContainer"); box.innerHTML = "";
+      const filtered = activeStoreFilter === "Alle" ? items : items.filter(i => i.store === activeStoreFilter);
+      if (!filtered.length) { box.innerHTML = '<div class="card" style="text-align:center;color:var(--muted);padding:28px;">Indkøbslisten er tom 🎉</div>'; return; }
 
-      if (!filtered.length) {
-        container.innerHTML = `<div class="card" style="text-align:center;color:var(--muted);padding:28px;">Indkøbslisten er tom 🎉</div>`;
-        return;
-      }
-
-      container.innerHTML = CATEGORIES.map(category => {
-        const categoryItems = filtered.filter(item => item.category === category);
-        if (!categoryItems.length) return "";
-        return `<div class="card">
-          <h2 class="category-title">${escapeHtml(category)}</h2>
-          ${categoryItems.map(item => {
-            const id = escapeHtml(item.id);
-            return `<div class="item">
-              <label class="item-left">
-                <input type="checkbox" data-item-id="${id}" aria-label="Markér ${escapeHtml(item.name)} som købt" />
-                <span>${escapeHtml(item.name)}</span>
-                ${item.qty ? `<span class="badge">${escapeHtml(item.qty)}</span>` : ""}
-                ${item.store ? `<span class="badge store">${escapeHtml(item.store)}</span>` : ""}
-              </label>
-              <button class="delete-btn" data-delete-id="${id}" aria-label="Slet ${escapeHtml(item.name)}" title="Slet">✕</button>
-            </div>`;
-          }).join("")}
-        </div>`;
-      }).join("");
+      CATEGORIES.forEach(cat => {
+        const c = filtered.filter(i => i.category === cat);
+        if (!c.length) return;
+        const card = document.createElement("div"); card.className = "card";
+        const t = document.createElement("div"); t.className = "category-title"; t.textContent = cat; card.appendChild(t);
+        c.forEach(i => {
+          const row = document.createElement("div"); row.className = "item";
+          const left = document.createElement("div"); left.className = "item-left";
+          const cb = document.createElement("input"); cb.type = "checkbox"; cb.onchange = () => removeItem(i.id, true); left.appendChild(cb);
+          const nm = document.createElement("span"); nm.className = "item-name"; nm.textContent = i.name; left.appendChild(nm);
+          if (i.qty) { const b = document.createElement("span"); b.className = "badge"; b.textContent = i.qty; left.appendChild(b); }
+          if (i.store) { const b = document.createElement("span"); b.className = "badge store"; b.textContent = i.store; left.appendChild(b); }
+          const del = document.createElement("button"); del.className = "delete-btn"; del.textContent = "✕"; del.onclick = () => removeItem(i.id, false);
+          row.appendChild(left); row.appendChild(del); card.appendChild(row);
+        });
+        box.appendChild(card);
+      });
     }
 
+    function toggleVoice() {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) return alert("Brug mikrofonen på dit telefontastatur.");
+      const btn = document.getElementById("micBtn"), rec = new SR();
+      rec.lang = "da-DK";
+      rec.onstart = () => btn.classList.add("listening");
+      rec.onend = () => btn.classList.remove("listening");
+      rec.onresult = (e) => { document.getElementById("commandInput").value = e.results[0][0].transcript; handleCommand(); };
+      rec.start();
+    }
     render();
   </script>
 </body>
