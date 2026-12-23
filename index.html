@@ -67,7 +67,7 @@
   <div class="filter-bar" id="storeFilters"></div>
   <div id="listContainer"></div>
   <div class="toast" id="toast"></div>
-   <script>
+  <script>
     const CATEGORIES = ["Frugt og grønt","Brød og bageri","Kød, fisk og pålæg","Mejeri, æg og køl","Kolonial og konserves","Krydderier, olie og bagevarer","Kaffe, te og drikkevarer","Slik og snacks","Frostvarer","Husholdning og rengøring","Personlig pleje","Dyreartikler","Øvrige varer"];
     let items = JSON.parse(localStorage.getItem("grocery_items")) || [{id:1,name:"Bananer",qty:"",store:"",category:"Frugt og grønt"},{id:2,name:"Mælk",qty:"",store:"",category:"Mejeri, æg og køl"}];
     let apiKey = localStorage.getItem("gemini_api_key") || "";
@@ -105,8 +105,10 @@
 
       const prompt = "Du er en dansk indkøbsassistent. Opdater indkøbslisten.\nKategorier: " + JSON.stringify(CATEGORIES) + "\nListe: " + JSON.stringify(items) + "\nBesked: " + JSON.stringify(raw) + '\nReturner KUN JSON: {"items":[{"id":1,"name":"Vare","qty":"","store":"","category":"Kategori"}],"message":"Kort dansk svar"}';
 
+      const endpoint = ["https://", "generativelanguage.", "googleapis.com", "/v1beta/models/gemini-2.5-flash:generateContent?key="].join("") + encodeURIComponent(apiKey);
+
       try {
-        const res = await fetch("https://googleapis.com" + encodeURIComponent(apiKey), {
+        const res = await fetch(endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseMimeType: "application/json" } })
