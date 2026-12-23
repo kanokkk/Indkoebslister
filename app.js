@@ -1,0 +1,538 @@
+const CATEGORIES = [
+  "Frugt og grønt", "Brød og bageri", "Kød, fisk og pålæg",
+  "Mejeri, æg og køl", "Kolonial og konserves", "Krydderier, olie og bagevarer",
+  "Kaffe, te og drikkevarer", "Slik og snacks", "Frostvarer",
+  "Husholdning og rengøring", "Personlig pleje", "Dyreartikler", "Øvrige varer"
+];
+
+const config = window.SUPABASE_CONFIG || {};
+const configured = window.supabase?.createClient
+  && /^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(config.url || "")
+  && config.anonKey
+  && !config.anonKey.includes("YOUR_");
+const db = configured ? window.supabase.createClient(config.url, config.anonKey) : null;
+
+let authMode = "login";
+let currentUser = null;
+let currentList = null;
+let accessibleLists = [];
+let items = [];
+let apiKey = localStorage.getItem("gemini_api_key") || "";
+let activeStoreFilter = "Alle";
+let realtimeChannel = null;
+let toastTimer;
+let recognition = null;
+
+const $ = id => document.getElementById(id);
+
+$("apiKeyInput").value = apiKey;
+$("authForm").addEventListener("submit", authenticate);
+$("authModeToggle").addEventListener("click", toggleAuthMode);
+$("signOutBtn").addEventListener("click", signOut);
+$("listSelect").addEventListener("change", event => {
+  selectList(event.target.value).catch(error => showToast(`Kunne ikke åbne listen: ${error.message}`));
+});
+$("inviteForm").addEventListener("submit", inviteMember);
+$("settingsBtn").addEventListener("click", () => $("settingsBox").classList.toggle("open"));
+$("saveKeyBtn").addEventListener("click", saveApiKey);
+$("copyBtn").addEventListener("click", copyMarkdown);
+$("clearBtn").addEventListener("click", clearAll);
+$("runBtn").addEventListener("click", handleCommand);
+$("micBtn").addEventListener("click", toggleVoice);
+$("commandInput").addEventListener("keydown", event => {
+  if (event.key === "Enter") handleCommand();
+});
+$("storeFilters").addEventListener("click", event => {
+  const chip = event.target.closest("[data-store]");
+  if (!chip) return;
+  activeStoreFilter = chip.dataset.store;
+  render();
+});
+$("listContainer").addEventListener("change", event => {
+  const checkbox = event.target.closest("[data-item-id]");
+  if (checkbox) removeItem(checkbox.dataset.itemId, true);
+});
+$("listContainer").addEventListener("click", event => {
+  const button = event.target.closest("[data-delete-id]");
+  if (button) removeItem(button.dataset.deleteId, false);
+});
+
+function showAuthMessage(message, isError = false) {
+  $("authMessage").textContent = message;
+  $("authMessage").style.color = isError ? "var(--danger)" : "var(--muted)";
+}
+
+function toggleAuthMode() {
+  authMode = authMode === "login" ? "signup" : "login";
+  $("authDescription").textContent = authMode === "login"
+    ? "Log ind for at åbne dine delte indkøbslister."
+    : "Opret en konto. Din første indkøbsliste bliver automatisk din.";
+  $("authPassword").autocomplete = authMode === "login" ? "current-password" : "new-password";
+  $("authSubmit").textContent = authMode === "login" ? "Log ind" : "Opret bruger";
+  $("authModeToggle").textContent = authMode === "login" ? "Opret en bruger" : "Jeg har allerede en bruger";
+  showAuthMessage("");
+}
+
+async function authenticate(event) {
+  event.preventDefault();
+  if (!db) return;
+  const button = $("authSubmit");
+  button.disabled = true;
+  showAuthMessage("");
+  try {
+    const email = $("authEmail").value.trim().toLowerCase();
+    const password = $("authPassword").value;
+    if (authMode === "signup") {
+      const { data, error } = await db.auth.signUp({ email, password });
+      if (error) throw error;
+      if (!data.session) {
+        showAuthMessage("Konto oprettet. Tjek din e-mail for at bekræfte adressen, og log derefter ind.");
+      } else {
+        showAuthMessage("Konto oprettet.");
+      }
+    } else {
+      const { error } = await db.auth.signInWithPassword({ email, password });
+      if (error) throw error;
+    }
+  } catch (error) {
+    showAuthMessage(error.message || "Kunne ikke logge ind.", true);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function signOut() {
+  const { error } = await db.auth.signOut();
+  if (error) showToast(`Kunne ikke logge ud: ${error.message}`);
+}
+
+async function handleSession(session) {
+  if (!session?.user) {
+    currentUser = null;
+    currentList = null;
+    accessibleLists = [];
+    items = [];
+    stopRealtime();
+    $("appView").hidden = true;
+    $("authView").hidden = false;
+    return;
+  }
+  if (currentUser?.id === session.user.id && !$("appView").hidden) return;
+
+  currentUser = session.user;
+  $("authView").hidden = true;
+  $("appView").hidden = false;
+  $("signedInAs").textContent = currentUser.email || "";
+  try {
+    await loadLists();
+  } catch (error) {
+    showToast(`Kunne ikke hente dine indkøbslister: ${error.message}`);
+  }
+}
+
+async function loadLists() {
+  const { data, error } = await db
+    .from("list_members")
+    .select("list_id, role, shopping_lists!list_members_list_id_fkey(id, name, created_by)")
+    .eq("user_id", currentUser.id);
+  if (error) throw error;
+
+  const lists = (data || [])
+    .map(row => ({ ...row.shopping_lists, role: row.role }))
+    .filter(list => list.id);
+  if (!lists.length) throw new Error("Din konto er ikke knyttet til en liste. Kontrollér Supabase-opsætningen.");
+  accessibleLists = lists;
+
+  const select = $("listSelect");
+  select.replaceChildren();
+  lists.forEach(list => {
+    const option = document.createElement("option");
+    option.value = list.id;
+    option.textContent = `${list.name}${list.role === "admin" ? " (administrator)" : ""}`;
+    select.appendChild(option);
+  });
+
+  const storedId = localStorage.getItem(`selected_list_${currentUser.id}`);
+  const chosen = lists.find(list => list.id === storedId) || lists[0];
+  select.value = chosen.id;
+  await selectList(chosen.id);
+}
+
+async function selectList(listId) {
+  const chosen = accessibleLists.find(list => list.id === listId);
+  if (!chosen) return;
+
+  stopRealtime();
+  currentList = chosen;
+  localStorage.setItem(`selected_list_${currentUser.id}`, chosen.id);
+  $("membersCard").hidden = chosen.role !== "admin";
+  activeStoreFilter = "Alle";
+  await loadItems();
+  if (chosen.role === "admin") await loadMembers();
+  realtimeChannel = db.channel(`list-${chosen.id}`)
+    .on("postgres_changes", {
+      event: "*", schema: "public", table: "grocery_items", filter: `list_id=eq.${chosen.id}`
+    }, () => loadItems().catch(error => showToast(`Synkroniseringsfejl: ${error.message}`)))
+    .subscribe();
+}
+
+function stopRealtime() {
+  if (realtimeChannel && db) db.removeChannel(realtimeChannel);
+  realtimeChannel = null;
+}
+
+async function loadItems() {
+  if (!currentList) return;
+  const { data, error } = await db
+    .from("grocery_items")
+    .select("id, name, qty, store, category")
+    .eq("list_id", currentList.id)
+    .order("created_at", { ascending: true });
+  if (error) throw error;
+  items = data || [];
+  render();
+  await migrateLocalItemsIfNeeded();
+}
+
+async function migrateLocalItemsIfNeeded() {
+  if (!currentList || currentList.created_by !== currentUser.id) return;
+  const migrationKey = `grocery_migrated_${currentUser.id}`;
+  if (localStorage.getItem(migrationKey)) return;
+  if (items.length) {
+    localStorage.setItem(migrationKey, "true");
+    return;
+  }
+
+  const previous = JSON.parse(localStorage.getItem("grocery_items") || "[]");
+  const migrated = previous
+    .filter(item => item && typeof item.name === "string" && item.name.trim())
+    .map(item => ({
+      id: crypto.randomUUID(),
+      list_id: currentList.id,
+      name: item.name.trim(),
+      qty: typeof item.qty === "string" ? item.qty : "",
+      store: typeof item.store === "string" ? item.store : "",
+      category: CATEGORIES.includes(item.category) ? item.category : "Øvrige varer"
+    }));
+  if (!migrated.length) {
+    localStorage.setItem(migrationKey, "true");
+    return;
+  }
+  const { error } = await db.from("grocery_items").insert(migrated);
+  if (error) throw error;
+  localStorage.setItem(migrationKey, "true");
+  await loadItems();
+  showToast("Din tidligere indkøbsliste er flyttet til din konto.");
+}
+
+async function loadMembers() {
+  if (!currentList || currentList.role !== "admin") return;
+  const { data, error } = await db
+    .from("list_members")
+    .select("user_id, role, profiles!list_members_user_id_fkey(email)")
+    .eq("list_id", currentList.id)
+    .order("added_at");
+  if (error) throw error;
+  const container = $("membersList");
+  container.replaceChildren();
+  (data || []).forEach(member => {
+    const row = document.createElement("div");
+    row.className = "member-row";
+    const email = document.createElement("span");
+    email.textContent = member.profiles?.email || "Inviteret bruger";
+    const role = document.createElement("span");
+    role.className = "muted";
+    role.textContent = member.role === "admin" ? "Administrator" : "Medlem";
+    row.append(email, role);
+    container.appendChild(row);
+  });
+}
+
+async function inviteMember(event) {
+  event.preventDefault();
+  if (!currentList || currentList.role !== "admin") return;
+  const button = $("inviteButton");
+  button.disabled = true;
+  try {
+    const email = $("inviteEmail").value.trim().toLowerCase();
+    const { data, error } = await db.functions.invoke("invite-list-member", {
+      body: { list_id: currentList.id, email }
+    });
+    if (error) {
+      let detail = error.message;
+      try {
+        const body = await error.context.json();
+        detail = body.error || detail;
+      } catch {}
+      throw new Error(detail);
+    }
+    $("inviteEmail").value = "";
+    await loadMembers();
+    showToast(data?.message || "Brugeren er tilføjet til indkøbslisten.");
+  } catch (error) {
+    showToast(`Invitationen mislykkedes: ${error.message}`);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function saveApiKey() {
+  apiKey = $("apiKeyInput").value.trim();
+  localStorage.setItem("gemini_api_key", apiKey);
+  $("settingsBox").classList.remove("open");
+  showToast("API-nøgle gemt på denne enhed.");
+}
+
+function showToast(message) {
+  const toast = $("toast");
+  toast.textContent = message;
+  toast.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.classList.remove("show"), 3200);
+}
+
+async function persistItems(nextItems, previousItems = items) {
+  if (!currentList) throw new Error("Vælg en indkøbsliste først.");
+  const normalized = nextItems.map(item => ({
+    id: item.id,
+    list_id: currentList.id,
+    name: item.name,
+    qty: item.qty || "",
+    store: item.store || "",
+    category: CATEGORIES.includes(item.category) ? item.category : "Øvrige varer"
+  }));
+  if (normalized.length) {
+    const { error } = await db.from("grocery_items").upsert(normalized, { onConflict: "id" });
+    if (error) throw error;
+  }
+  const keepIds = new Set(normalized.map(item => item.id));
+  const removedIds = previousItems.filter(item => !keepIds.has(item.id)).map(item => item.id);
+  if (removedIds.length) {
+    const { error } = await db.from("grocery_items")
+      .delete()
+      .eq("list_id", currentList.id)
+      .in("id", removedIds);
+    if (error) throw error;
+  }
+  await loadItems();
+}
+
+async function handleCommand() {
+  const input = $("commandInput");
+  const raw = input.value.trim();
+  if (!raw) return;
+  if (!apiKey) {
+    alert("Tryk på tandhjulet øverst og indsæt din Gemini API-nøgle først.");
+    $("settingsBox").classList.add("open");
+    return;
+  }
+
+  const button = $("runBtn");
+  button.disabled = true;
+  button.textContent = "⏳";
+  try {
+    const itemsAtRequest = items.map(item => ({ ...item }));
+    const prompt = `Du er en dansk indkøbsassistent. Opdater indkøbslisten ud fra brugerens besked.
+Kategorier (brug KUN disse eksakte navne): ${JSON.stringify(CATEGORIES)}
+Nuværende liste: ${JSON.stringify(itemsAtRequest)}
+Brugerens besked: ${JSON.stringify(raw)}
+Undgå dubletter, og fjern varer brugeren siger, at de har købt. Returner KUN JSON:
+{"items":[{"id":"eksisterende-id-eller-nyt","name":"Varenavn","qty":"","store":"","category":"Kategori"}],"message":"Kort svar på dansk"}`;
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: { responseMimeType: "application/json" }
+      })
+    });
+    const data = await response.json();
+    if (!response.ok || data.error) {
+      throw new Error(data.error?.message || `Serveren svarede med status ${response.status}.`);
+    }
+    const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (!text) throw new Error("AI'en returnerede ikke et svar.");
+    const reply = JSON.parse(text);
+    if (!Array.isArray(reply.items)) throw new Error("AI-svaret indeholder ikke en gyldig indkøbsliste.");
+    const existingIds = new Set(itemsAtRequest.map(item => item.id));
+    const nextItems = reply.items
+      .filter(item => item && typeof item.name === "string" && item.name.trim())
+      .map(item => ({
+        id: existingIds.has(item.id) ? item.id : crypto.randomUUID(),
+        name: item.name.trim(),
+        qty: typeof item.qty === "string" ? item.qty : "",
+        store: typeof item.store === "string" ? item.store : "",
+        category: CATEGORIES.includes(item.category) ? item.category : "Øvrige varer"
+      }));
+    await persistItems(nextItems, itemsAtRequest);
+    input.value = "";
+    showToast(typeof reply.message === "string" ? reply.message : "Listen er opdateret!");
+  } catch (error) {
+    showToast(`Fejl: ${error.message}`);
+  } finally {
+    button.disabled = false;
+    button.textContent = "Kør";
+  }
+}
+
+async function removeItem(id, bought) {
+  const item = items.find(entry => entry.id === id);
+  if (!item || !currentList) return;
+  const { error } = await db.from("grocery_items")
+    .delete()
+    .eq("list_id", currentList.id)
+    .eq("id", id);
+  if (error) {
+    showToast(`Kunne ikke opdatere listen: ${error.message}`);
+    return;
+  }
+  if (bought) showToast(`✓ Købt: ${item.name}`);
+}
+
+async function clearAll() {
+  if (!currentList || !confirm("Tøm hele indkøbslisten?")) return;
+  const { error } = await db.from("grocery_items").delete().eq("list_id", currentList.id);
+  if (error) showToast(`Kunne ikke tømme listen: ${error.message}`);
+}
+
+async function copyMarkdown() {
+  let markdown = "# Indkøbsliste\n\n";
+  CATEGORIES.forEach(category => {
+    const categoryItems = items.filter(item => item.category === category);
+    if (categoryItems.length) {
+      markdown += `## ${category}\n` + categoryItems.map(item => {
+        const meta = [item.qty, item.store].filter(Boolean).join(" - ");
+        return `- [ ] ${item.name}${meta ? ` (${meta})` : ""}`;
+      }).join("\n") + "\n\n";
+    }
+  });
+  try {
+    await navigator.clipboard.writeText(markdown.trim());
+    showToast("Kopieret som Markdown!");
+  } catch {
+    showToast("Kunne ikke kopiere. Kontrollér browserens tilladelser.");
+  }
+}
+
+function render() {
+  const stores = [...new Set(items.map(item => item.store).filter(Boolean))];
+  if (activeStoreFilter !== "Alle" && !stores.includes(activeStoreFilter)) activeStoreFilter = "Alle";
+  const filters = $("storeFilters");
+  filters.replaceChildren();
+  if (stores.length) {
+    ["Alle", ...stores].forEach(store => {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = `chip${activeStoreFilter === store ? " active" : ""}`;
+      chip.dataset.store = store;
+      chip.textContent = store;
+      filters.appendChild(chip);
+    });
+  }
+
+  const container = $("listContainer");
+  container.replaceChildren();
+  const filtered = activeStoreFilter === "Alle" ? items : items.filter(item => item.store === activeStoreFilter);
+  if (!filtered.length) {
+    const empty = document.createElement("div");
+    empty.className = "card muted";
+    empty.style.textAlign = "center";
+    empty.style.padding = "28px";
+    empty.textContent = "Indkøbslisten er tom 🎉";
+    container.appendChild(empty);
+    return;
+  }
+
+  CATEGORIES.forEach(category => {
+    const categoryItems = filtered.filter(item => item.category === category);
+    if (!categoryItems.length) return;
+    const card = document.createElement("section");
+    card.className = "card";
+    const title = document.createElement("h2");
+    title.className = "category-title";
+    title.textContent = category;
+    card.appendChild(title);
+    categoryItems.forEach(item => {
+      const row = document.createElement("div");
+      row.className = "item";
+      const left = document.createElement("label");
+      left.className = "item-left";
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.dataset.itemId = item.id;
+      checkbox.setAttribute("aria-label", `Markér ${item.name} som købt`);
+      const name = document.createElement("span");
+      name.className = "item-name";
+      name.textContent = item.name;
+      left.append(checkbox, name);
+      if (item.qty) {
+        const badge = document.createElement("span");
+        badge.className = "badge";
+        badge.textContent = item.qty;
+        left.appendChild(badge);
+      }
+      if (item.store) {
+        const badge = document.createElement("span");
+        badge.className = "badge store";
+        badge.textContent = item.store;
+        left.appendChild(badge);
+      }
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "delete-btn";
+      remove.dataset.deleteId = item.id;
+      remove.setAttribute("aria-label", `Slet ${item.name}`);
+      remove.textContent = "✕";
+      row.append(left, remove);
+      card.appendChild(row);
+    });
+    container.appendChild(card);
+  });
+}
+
+function toggleVoice() {
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRecognition) {
+    showToast("Stemmeinput understøttes ikke i denne browser.");
+    return;
+  }
+  if (recognition) {
+    recognition.stop();
+    return;
+  }
+  recognition = new SpeechRecognition();
+  recognition.lang = "da-DK";
+  recognition.interimResults = false;
+  recognition.onstart = () => $("micBtn").classList.add("listening");
+  recognition.onresult = event => {
+    $("commandInput").value = event.results[0][0].transcript;
+  };
+  recognition.onerror = () => showToast("Stemmeinput kunne ikke startes.");
+  recognition.onend = () => {
+    recognition = null;
+    $("micBtn").classList.remove("listening");
+  };
+  recognition.start();
+}
+
+function initialize() {
+  if (!db) {
+    $("configNotice").hidden = false;
+    $("configNotice").textContent = "Siden mangler Supabase-konfiguration. Følg opsætningsvejledningen i repositoryets README.";
+    $("authForm").hidden = true;
+    $("authModeToggle").hidden = true;
+    return;
+  }
+  db.auth.onAuthStateChange((_event, session) => {
+    setTimeout(() => handleSession(session), 0);
+  });
+  db.auth.getSession()
+    .then(({ data, error }) => {
+      if (error) throw error;
+      return handleSession(data.session);
+    })
+    .catch(error => showAuthMessage(`Kunne ikke starte login: ${error.message}`, true));
+}
+
+initialize();
