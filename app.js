@@ -389,12 +389,11 @@ async function generateMealPlan() {
   addButton.disabled = true;
 
   const preferences = $("mealPlanPreferences").value.trim();
-  const prompt = `Find og brug KUN opskrifter, der faktisk findes på https://www.dk-kogebogen.dk/.
-Lav en varieret dansk aftensmadsmadplan for syv dage, mandag til søndag.
+  const prompt = `Find syv varierede opskrifter fra pålidelige madopskriftssider, og lav en dansk aftensmadsmadplan for mandag til søndag.
 Brugerens ønsker og hensyn: ${JSON.stringify(preferences || "Ingen særlige ønsker")}
 Returner KUN gyldig JSON i dette format:
-{"days":[{"day":"Mandag","meal":"Opskriftens titel","recipeUrl":"https://www.dk-kogebogen.dk/eksakt-opskriftsadresse","description":"Kort selvformuleret beskrivelse af retten","preparationSummary":"Kort selvformuleret fremgangsmåde på 2-3 sætninger","ingredients":[{"name":"Ingrediens","qty":"Mængde","category":"En af disse kategorier"}]}]}
-Vigtigt: Brug kun opskrifter, du kan identificere på hjemmesiden. Opfind aldrig opskriftstitler eller URL'er. recipeUrl skal være den præcise kanoniske opskriftsside på dk-kogebogen.dk, ikke en søgeside. Lav præcis syv forskellige hverdagsretter og ingredienser til 2-4 personer. Skriv kun en kort, selvstændig opsummering af tilberedningen, ikke opskriftens fulde tekst.
+{"days":[{"day":"Mandag","meal":"Opskriftens titel","recipeUrl":"https://example.com/opskrift","description":"Kort selvformuleret beskrivelse af retten","preparationSummary":"Kort selvformuleret fremgangsmåde på 2-3 sætninger","ingredients":[{"name":"Ingrediens","qty":"Mængde","category":"En af disse kategorier"}]}]}
+Vigtigt: Brug opskrifter fra forskellige pålidelige madopskriftssider. recipeUrl skal være et direkte link til den konkrete opskrift, ikke en søgeside. Opfind aldrig URL'er; hvis du ikke kan finde et direkte opskriftslink, vælg en anden opskrift. Lav præcis syv forskellige hverdagsretter og ingredienser til 2-4 personer. Skriv kun en kort, selvstændig opsummering af tilberedningen, ikke opskriftens fulde tekst.
 Gyldige kategorier: ${JSON.stringify(CATEGORIES)}`;
 
   try {
@@ -413,8 +412,8 @@ Gyldige kategorier: ${JSON.stringify(CATEGORIES)}`;
       } catch {
         throw new Error(`Opskriften "${day.meal}" mangler et gyldigt link til DK-Kogebogen.`);
       }
-      if (recipeUrl.protocol !== "https:" || !/(^|\.)dk-kogebogen\.dk$/i.test(recipeUrl.hostname)) {
-        throw new Error(`Opskriften "${day.meal}" har ikke et gyldigt link fra DK-Kogebogen.`);
+      if (!["https:", "http:"].includes(recipeUrl.protocol) || !recipeUrl.hostname.includes(".")) {
+        throw new Error(`Opskriften "${day.meal}" mangler et gyldigt web-link.`);
       }
       if (seenRecipeUrls.has(recipeUrl.href)) {
         throw new Error("Madplanen indeholder gentagne opskriftslinks. Prøv at generere den igen.");
@@ -482,7 +481,7 @@ function renderMealPlan() {
     recipeLink.href = day.recipeUrl;
     recipeLink.target = "_blank";
     recipeLink.rel = "noopener noreferrer";
-    recipeLink.textContent = "Se opskriften på DK-Kogebogen";
+    recipeLink.textContent = "Se opskriften";
     section.appendChild(recipeLink);
     results.appendChild(section);
   });
