@@ -39,6 +39,12 @@ $("saveKeyBtn").addEventListener("click", saveApiKey);
 $("copyBtn").addEventListener("click", copyMarkdown);
 $("clearBtn").addEventListener("click", clearAll);
 $("mealPlanBtn").addEventListener("click", openMealPlan);
+$("offerHunterBtn").addEventListener("click", openOfferHunter);
+$("offerHunterCloseBtn").addEventListener("click", closeOfferHunter);
+$("offerHunterModal").addEventListener("click", event => {
+  if (event.target === $("offerHunterModal")) closeOfferHunter();
+});
+$("searchOffersBtn").addEventListener("click", searchWeeklyOffers);
 $("mealPlanCloseBtn").addEventListener("click", closeMealPlan);
 $("mealPlanModal").addEventListener("click", event => {
   if (event.target === $("mealPlanModal")) closeMealPlan();
@@ -57,6 +63,7 @@ if (shareModal) shareModal.addEventListener("click", event => {
 document.addEventListener("keydown", event => {
   if (event.key === "Escape" && shareModal && !shareModal.hidden) closeShareModal();
   if (event.key === "Escape" && !$("mealPlanModal").hidden) closeMealPlan();
+  if (event.key === "Escape" && !$("offerHunterModal").hidden) closeOfferHunter();
 });
 $("runBtn").addEventListener("click", handleCommand);
 $("micBtn").addEventListener("click", toggleVoice);
@@ -336,6 +343,199 @@ function showToast(message) {
   toast.classList.add("show");
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => toast.classList.remove("show"), 3200);
+}
+
+function openOfferHunter() {
+  $("offerHunterModal").hidden = false;
+  $("offerHunterMessage").textContent = "";
+  document.body.style.overflow = "hidden";
+}
+
+function closeOfferHunter() {
+  $("offerHunterModal").hidden = true;
+  document.body.style.overflow = "";
+}
+
+function getCurrentWeekRange() {
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
+  const end = new Date(start);
+  end.setDate(start.getDate() + 6);
+  const format = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  return { start: format(start), end: format(end) };
+}
+
+function getBrowserPosition() {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) {
+      reject(new Error("Din browser understøtter ikke positionsdeling."));
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      position => resolve({
+        latitude: position.coords.latitude,
+        longitude: position.coords.longitude
+      }),
+      error => reject(new Error(error.code === error.PERMISSION_DENIED
+        ? "Giv browseren adgang til din placering for at finde lokale tilbud."
+        : "Kunne ikke hente din placering. Kontrollér GPS og prøv igen.")),
+      { enableHighAccuracy: false, timeout: 15000, maximumAge: 300000 }
+    );
+  });
+}
+
+async function searchWeeklyOffers() {
+  const shoppingItems = items.filter(item => !item.is_checked);
+  if (!shoppingItems.length) {
+    $("offerHunterMessage").textContent = "Indkøbslisten har ingen varer, der mangler at blive købt.";
+    return;
+  }
+  if (shoppingItems.length > 30) {
+    $("offerHunterMessage").textContent = "Tilbudsjægeren kan søge efter højst 30 varer ad gangen.";
+    return;
+  }
+
+  const button = $("searchOffersBtn");
+  const resultContainer = $("offerHunterResults");
+  button.disabled = true;
+  button.textContent = "Søger...";
+  $("offerHunterMessage").textContent = "Henter din placering og søger i ugens tilbud...";
+  resultContainer.replaceChildren();
+  try {
+    const position = await getBrowserPosition();
+    const week = getCurrentWeekRange();
+    const { data, error } = await db.functions.invoke("search-weekly-offers", {
+      body: {
+        ...position,
+        radius: Number($("offerRadius").value),
+        week_start: week.start,
+        week_end: week.end,
+        items: shoppingItems.map(item => ({ id: item.id, name: item.name }))
+      }
+    });
+    if (error) {
+      let detail = error.message;
+      try {
+        const body = await error.context.json();
+        detail = body.error || detail;
+      } catch {}
+      throw new Error(detail);
+    }
+    if (!Array.isArray(data?.searches)) throw new Error("Tilbudstjenesten returnerede et ugyldigt svar.");
+    renderOfferResults(data.searches);
+    const failed = data.searches.filter(result => result.error).length;
+    const found = data.searches.filter(result => result.offers?.length).length;
+    const weekLabel = `${week.start} – ${week.end}`;
+    $("offerHunterMessage").textContent = failed
+      ? `Ugens tilbud (${weekLabel}). ${found} af ${data.searches.length} varer havde fund. ${failed} søgninger fejlede.`
+      : `Ugens tilbud (${weekLabel}). Fund på ${found} af ${data.searches.length} varer.`;
+  } catch (error) {
+    $("offerHunterMessage").textContent = `Kunne ikke søge efter tilbud: ${error.message}`;
+  } finally {
+    button.disabled = false;
+    button.textContent = "Find tilbud";
+  }
+}
+
+function bestOfferPerStore(offers) {
+  const validOffers = offers.filter(offer => Number.isFinite(Number(offer.price)) && Number(offer.price) >= 0 && offer.store);
+  const liters = validOffers.filter(offer => Number.isFinite(offer.price_per_liter));
+  const kilograms = validOffers.filter(offer => Number.isFinite(offer.price_per_kg));
+  const [unitKey, unitPool] = liters.length >= kilograms.length
+    ? ["price_per_liter", liters]
+    : ["price_per_kg", kilograms];
+  const compareByUnit = unitPool.length * 2 >= validOffers.length && unitPool.length > 0;
+  const metric = compareByUnit ? unitKey : "price";
+  const comparableOffers = compareByUnit ? unitPool : validOffers;
+  const groups = new Map();
+  comparableOffers.forEach(offer => {
+    const current = groups.get(offer.store);
+    if (!current || Number(offer[metric]) < Number(current[metric])) groups.set(offer.store, offer);
+  });
+  return [...groups.values()].sort((a, b) => Number(a[metric]) - Number(b[metric]));
+}
+
+function renderOfferResults(searches) {
+  const stores = new Map();
+  const notFound = [];
+  searches.forEach(result => {
+    const productName = result.name || result.item || "Vare";
+    if (result.error || !Array.isArray(result.offers) || !result.offers.length) {
+      notFound.push({ name: productName, error: result.error || "" });
+      return;
+    }
+    const storeOffers = bestOfferPerStore(result.offers);
+    storeOffers.forEach(offer => {
+      if (!stores.has(offer.store)) stores.set(offer.store, []);
+      stores.get(offer.store).push({ productName, offer });
+    });
+    if (!storeOffers.length) notFound.push({ name: productName, error: "" });
+  });
+
+  const container = $("offerHunterResults");
+  container.replaceChildren();
+  [...stores.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0], "da"))
+    .forEach(([store, deals]) => {
+      const section = document.createElement("section");
+      section.className = "offer-store";
+      const heading = document.createElement("h3");
+      heading.textContent = store;
+      section.appendChild(heading);
+      deals.sort((a, b) => a.productName.localeCompare(b.productName, "da"));
+      deals.forEach(({ productName, offer }) => {
+        const row = document.createElement("div");
+        row.className = "offer-row";
+        const top = document.createElement("div");
+        top.className = "offer-detail";
+        const item = document.createElement("span");
+        item.className = "offer-item-name";
+        item.textContent = productName;
+        const price = document.createElement("span");
+        price.className = "offer-price";
+        price.textContent = `${Number(offer.price).toLocaleString("da-DK", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} kr`;
+        top.append(item, price);
+        row.appendChild(top);
+        if (offer.heading) {
+          const product = document.createElement("div");
+          product.className = "offer-muted";
+          product.textContent = offer.heading;
+          row.appendChild(product);
+        }
+        const details = [];
+        if (Number.isFinite(offer.price_per_liter)) details.push(`${offer.price_per_liter} kr/l`);
+        if (Number.isFinite(offer.price_per_kg)) details.push(`${offer.price_per_kg} kr/kg`);
+        if (offer.run_from || offer.run_till) {
+          const from = offer.run_from ? new Date(offer.run_from).toLocaleDateString("da-DK") : "";
+          const till = offer.run_till ? new Date(offer.run_till).toLocaleDateString("da-DK") : "";
+          details.push(`Gælder ${from}${from && till ? "–" : ""}${till}`);
+        }
+        if (details.length) {
+          const meta = document.createElement("div");
+          meta.className = "offer-muted";
+          meta.textContent = details.join(" · ");
+          row.appendChild(meta);
+        }
+        section.appendChild(row);
+      });
+      container.appendChild(section);
+    });
+
+  if (notFound.length) {
+    const section = document.createElement("section");
+    section.className = "offer-store";
+    const heading = document.createElement("h3");
+    heading.textContent = "Ingen tilbud fundet";
+    section.appendChild(heading);
+    notFound.forEach(result => {
+      const row = document.createElement("div");
+      row.className = "offer-row offer-muted";
+      row.textContent = result.error ? `${result.name}: ${result.error}` : result.name;
+      section.appendChild(row);
+    });
+    container.appendChild(section);
+  }
 }
 
 function openMealPlan() {
