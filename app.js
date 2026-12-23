@@ -45,6 +45,7 @@ $("mealPlanModal").addEventListener("click", event => {
 });
 $("generateMealPlanBtn").addEventListener("click", generateMealPlan);
 $("addMealIngredientsBtn").addEventListener("click", addMealIngredients);
+$("exportMealPlanBtn").addEventListener("click", exportMealPlanToCalendar);
 const shareButton = $("shareBtn");
 const shareModal = $("shareModal");
 const legacyMembersCard = $("membersCard");
@@ -333,6 +334,12 @@ function showToast(message) {
 function openMealPlan() {
   $("mealPlanModal").hidden = false;
   document.body.style.overflow = "hidden";
+  if (!$("mealPlanStartDate").value) {
+    const today = new Date();
+    const daysUntilMonday = (8 - today.getDay()) % 7 || 7;
+    today.setDate(today.getDate() + daysUntilMonday);
+    $("mealPlanStartDate").value = formatDateInput(today);
+  }
 }
 
 function closeMealPlan() {
@@ -340,15 +347,17 @@ function closeMealPlan() {
   document.body.style.overflow = "";
 }
 
-async function requestGeminiJson(prompt) {
+async function requestGeminiJson(prompt, { googleSearch = false } = {}) {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const requestBody = {
+    contents: [{ parts: [{ text: prompt }] }],
+    generationConfig: { responseMimeType: "application/json" }
+  };
+  if (googleSearch) requestBody.tools = [{ google_search: {} }];
   const response = await fetch(endpoint, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: { responseMimeType: "application/json" }
-    })
+    body: JSON.stringify(requestBody)
   });
   const data = await response.json();
   if (!response.ok || data.error) {
@@ -373,26 +382,43 @@ async function generateMealPlan() {
   addButton.disabled = true;
 
   const preferences = $("mealPlanPreferences").value.trim();
-  const prompt = `Lav en varieret dansk aftensmadsmadplan for syv dage, mandag til søndag.
+  const prompt = `Find og brug KUN opskrifter, der faktisk findes på https://www.dk-kogebogen.dk/.
+Lav en varieret dansk aftensmadsmadplan for syv dage, mandag til søndag.
 Brugerens ønsker og hensyn: ${JSON.stringify(preferences || "Ingen særlige ønsker")}
 Returner KUN gyldig JSON i dette format:
-{"days":[{"day":"Mandag","meal":"Retnavn","description":"Kort beskrivelse","ingredients":[{"name":"Ingrediens","qty":"Mængde","category":"En af disse kategorier"}]}]}
-Lav præcis syv dage med forskellige, realistiske hverdagsretter. Ingredienser skal have mængder til 2-4 personer.
+{"days":[{"day":"Mandag","meal":"Opskriftens titel","recipeUrl":"https://www.dk-kogebogen.dk/eksakt-opskriftsadresse","description":"Kort selvformuleret beskrivelse af retten","preparationSummary":"Kort selvformuleret fremgangsmåde på 2-3 sætninger","ingredients":[{"name":"Ingrediens","qty":"Mængde","category":"En af disse kategorier"}]}]}
+Vigtigt: Brug kun opskrifter, du kan identificere på hjemmesiden. Opfind aldrig opskriftstitler eller URL'er. recipeUrl skal være den præcise kanoniske opskriftsside på dk-kogebogen.dk, ikke en søgeside. Lav præcis syv forskellige hverdagsretter og ingredienser til 2-4 personer. Skriv kun en kort, selvstændig opsummering af tilberedningen, ikke opskriftens fulde tekst.
 Gyldige kategorier: ${JSON.stringify(CATEGORIES)}`;
 
   try {
-    const reply = await requestGeminiJson(prompt);
+    const reply = await requestGeminiJson(prompt, { googleSearch: true });
     if (!Array.isArray(reply.days) || reply.days.length !== 7) {
       throw new Error("AI'en returnerede ikke en madplan med syv dage.");
     }
+    const seenRecipeUrls = new Set();
     mealPlan = reply.days.map((day, index) => {
       if (!day || typeof day.meal !== "string" || !day.meal.trim() || !Array.isArray(day.ingredients)) {
         throw new Error(`Madplanen mangler en ret eller ingredienser for dag ${index + 1}.`);
       }
+      let recipeUrl;
+      try {
+        recipeUrl = new URL(day.recipeUrl);
+      } catch {
+        throw new Error(`Opskriften "${day.meal}" mangler et gyldigt link til DK-Kogebogen.`);
+      }
+      if (recipeUrl.protocol !== "https:" || !/(^|\.)dk-kogebogen\.dk$/i.test(recipeUrl.hostname)) {
+        throw new Error(`Opskriften "${day.meal}" har ikke et gyldigt link fra DK-Kogebogen.`);
+      }
+      if (seenRecipeUrls.has(recipeUrl.href)) {
+        throw new Error("Madplanen indeholder gentagne opskriftslinks. Prøv at generere den igen.");
+      }
+      seenRecipeUrls.add(recipeUrl.href);
       return {
         day: typeof day.day === "string" && day.day.trim() ? day.day.trim() : `Dag ${index + 1}`,
         meal: day.meal.trim(),
+        recipeUrl: recipeUrl.href,
         description: typeof day.description === "string" ? day.description.trim() : "",
+        preparationSummary: typeof day.preparationSummary === "string" ? day.preparationSummary.trim() : "",
         ingredients: day.ingredients
           .filter(ingredient => ingredient && typeof ingredient.name === "string" && ingredient.name.trim())
           .map(ingredient => ({
@@ -404,10 +430,12 @@ Gyldige kategorier: ${JSON.stringify(CATEGORIES)}`;
     });
     renderMealPlan();
     addButton.disabled = !mealPlan.some(day => day.ingredients.length);
+    $("exportMealPlanBtn").disabled = false;
     $("mealPlanMessage").textContent = "Madplanen er klar. Tilføj alle ingredienser til din indkøbsliste, når du er klar.";
   } catch (error) {
     mealPlan = [];
     $("mealPlanResults").replaceChildren();
+    $("exportMealPlanBtn").disabled = true;
     $("mealPlanMessage").textContent = `Kunne ikke generere madplanen: ${error.message}`;
   } finally {
     button.disabled = false;
@@ -430,6 +458,11 @@ function renderMealPlan() {
       description.textContent = day.description;
       section.appendChild(description);
     }
+    if (day.preparationSummary) {
+      const preparation = document.createElement("p");
+      preparation.textContent = day.preparationSummary;
+      section.appendChild(preparation);
+    }
     const ingredients = document.createElement("ul");
     day.ingredients.forEach(ingredient => {
       const item = document.createElement("li");
@@ -437,8 +470,112 @@ function renderMealPlan() {
       ingredients.appendChild(item);
     });
     section.appendChild(ingredients);
+    const recipeLink = document.createElement("a");
+    recipeLink.className = "meal-recipe-link";
+    recipeLink.href = day.recipeUrl;
+    recipeLink.target = "_blank";
+    recipeLink.rel = "noopener noreferrer";
+    recipeLink.textContent = "Se opskriften på DK-Kogebogen";
+    section.appendChild(recipeLink);
     results.appendChild(section);
   });
+}
+
+function formatDateInput(date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function escapeIcsText(value) {
+  return String(value)
+    .replace(/\\/g, "\\\\")
+    .replace(/\r?\n/g, "\\n")
+    .replace(/,/g, "\\,")
+    .replace(/;/g, "\\;");
+}
+
+function foldIcsLine(line) {
+  const encoder = new TextEncoder();
+  const parts = [];
+  let current = "";
+  let bytes = 0;
+  for (const character of line) {
+    const length = encoder.encode(character).length;
+    if (bytes + length > 73) {
+      parts.push(current);
+      current = ` ${character}`;
+      bytes = 1 + length;
+    } else {
+      current += character;
+      bytes += length;
+    }
+  }
+  parts.push(current);
+  return parts.join("\r\n");
+}
+
+function exportMealPlanToCalendar() {
+  if (!mealPlan.length) return;
+  const startDateValue = $("mealPlanStartDate").value;
+  const timeValue = $("mealPlanTime").value;
+  if (!startDateValue || !timeValue) {
+    $("mealPlanMessage").textContent = "Vælg startdato og spisetid, før du tilføjer madplanen til kalenderen.";
+    return;
+  }
+
+  const [year, month, day] = startDateValue.split("-").map(Number);
+  const [hours, minutes] = timeValue.split(":").map(Number);
+  const date = new Date(year, month - 1, day, 12);
+  const now = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+  const lines = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//AI Indkoeb//Uge-madplan//DA",
+    "CALSCALE:GREGORIAN",
+    "METHOD:PUBLISH"
+  ];
+
+  mealPlan.forEach((meal, index) => {
+    const eventDate = new Date(date);
+    eventDate.setDate(date.getDate() + index);
+    const datePart = `${eventDate.getFullYear()}${String(eventDate.getMonth() + 1).padStart(2, "0")}${String(eventDate.getDate()).padStart(2, "0")}`;
+    const start = `${datePart}T${String(hours).padStart(2, "0")}${String(minutes).padStart(2, "0")}00`;
+    const endDate = new Date(eventDate);
+    endDate.setHours(hours, minutes + 60, 0, 0);
+    const end = `${endDate.getFullYear()}${String(endDate.getMonth() + 1).padStart(2, "0")}${String(endDate.getDate()).padStart(2, "0")}T${String(endDate.getHours()).padStart(2, "0")}${String(endDate.getMinutes()).padStart(2, "0")}00`;
+    const description = [
+      meal.description,
+      meal.preparationSummary ? `Kort fremgangsmåde: ${meal.preparationSummary}` : "",
+      `Ingredienser: ${meal.ingredients.map(item => `${item.name}${item.qty ? ` (${item.qty})` : ""}`).join(", ")}`,
+      `Opskrift: ${meal.recipeUrl}`
+    ].filter(Boolean).join("\n\n");
+    lines.push(
+      "BEGIN:VEVENT",
+      `UID:${crypto.randomUUID()}@ai-indkoeb`,
+      `DTSTAMP:${now}`,
+      `DTSTART:${start}`,
+      `DTEND:${end}`,
+      `SUMMARY:${escapeIcsText(`Aftensmad: ${meal.meal}`)}`,
+      `DESCRIPTION:${escapeIcsText(description)}`,
+      `URL:${escapeIcsText(meal.recipeUrl)}`,
+      "END:VEVENT"
+    );
+  });
+  lines.push("END:VCALENDAR");
+
+  const calendar = lines.map(foldIcsLine).join("\r\n");
+  const blob = new Blob([calendar], { type: "text/calendar;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "uge-madplan.ics";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  $("mealPlanMessage").textContent = "Kalenderfilen er hentet. Åbn uge-madplan.ics for at føje de syv aftensmåltider til kalenderen.";
 }
 
 async function addMealIngredients() {
