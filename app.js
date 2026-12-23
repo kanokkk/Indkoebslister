@@ -71,7 +71,7 @@ $("storeFilters").addEventListener("click", event => {
 });
 $("listContainer").addEventListener("change", event => {
   const checkbox = event.target.closest("[data-item-id]");
-  if (checkbox) removeItem(checkbox.dataset.itemId, true);
+  if (checkbox) setItemChecked(checkbox.dataset.itemId, checkbox.checked);
 });
 $("listContainer").addEventListener("click", event => {
   const countButton = event.target.closest("[data-count-id]");
@@ -213,7 +213,7 @@ async function loadItems() {
   if (!currentList) return;
   const { data, error } = await db
     .from("grocery_items")
-    .select("id, name, qty, item_count, store, category")
+    .select("id, name, qty, item_count, is_checked, store, category")
     .eq("list_id", currentList.id)
     .order("created_at", { ascending: true });
   if (error) throw error;
@@ -240,6 +240,7 @@ async function migrateLocalItemsIfNeeded() {
       name: item.name.trim(),
       qty: typeof item.qty === "string" ? item.qty : "",
       item_count: Number.isInteger(item.item_count) && item.item_count > 0 ? item.item_count : 1,
+      is_checked: false,
       store: typeof item.store === "string" ? item.store : "",
       category: CATEGORIES.includes(item.category) ? item.category : "Øvrige varer"
     }));
@@ -603,6 +604,7 @@ async function addMealIngredients() {
       name: ingredient.name,
       qty: ingredient.qty,
       item_count: 1,
+      is_checked: false,
       store: "",
       category: ingredient.category
     });
@@ -628,6 +630,7 @@ async function persistItems(nextItems, previousItems = items) {
     name: item.name,
     qty: item.qty || "",
     item_count: Number.isInteger(item.item_count) && item.item_count > 0 ? item.item_count : 1,
+    is_checked: Boolean(item.is_checked),
     store: item.store || "",
     category: CATEGORIES.includes(item.category) ? item.category : "Øvrige varer"
   }));
@@ -666,8 +669,8 @@ async function handleCommand() {
 Kategorier (brug KUN disse eksakte navne): ${JSON.stringify(CATEGORIES)}
 Nuværende liste: ${JSON.stringify(itemsAtRequest)}
 Brugerens besked: ${JSON.stringify(raw)}
-Undgå dubletter, og fjern varer brugeren siger, at de har købt. Returner KUN JSON:
-{"items":[{"id":"eksisterende-id-eller-nyt","name":"Varenavn","qty":"","item_count":1,"store":"","category":"Kategori"}],"message":"Kort svar på dansk"}`;
+Undgå dubletter. Bevar eksisterende varers is_checked-status uændret, medmindre brugeren specifikt beder om at ændre den. Fjern kun varer, brugeren eksplicit vil fjerne. Returner KUN JSON:
+{"items":[{"id":"eksisterende-id-eller-nyt","name":"Varenavn","qty":"","item_count":1,"is_checked":false,"store":"","category":"Kategori"}],"message":"Kort svar på dansk"}`;
     const reply = await requestGeminiJson(prompt);
     if (!Array.isArray(reply.items)) throw new Error("AI-svaret indeholder ikke en gyldig indkøbsliste.");
     const existingById = new Map(itemsAtRequest.map(item => [item.id, item]));
@@ -682,6 +685,7 @@ Undgå dubletter, og fjern varer brugeren siger, at de har købt. Returner KUN J
           item_count: Number.isInteger(item.item_count) && item.item_count > 0
             ? item.item_count
             : existing?.item_count || 1,
+          is_checked: existing ? Boolean(existing.is_checked) : Boolean(item.is_checked),
           store: typeof item.store === "string" ? item.store : "",
           category: CATEGORIES.includes(item.category) ? item.category : "Øvrige varer"
         };
@@ -697,7 +701,7 @@ Undgå dubletter, og fjern varer brugeren siger, at de har købt. Returner KUN J
   }
 }
 
-async function removeItem(id, bought) {
+async function removeItem(id) {
   const item = items.find(entry => entry.id === id);
   if (!item || !currentList) return;
   const { error } = await db.from("grocery_items")
@@ -708,7 +712,24 @@ async function removeItem(id, bought) {
     showToast(`Kunne ikke opdatere listen: ${error.message}`);
     return;
   }
-  if (bought) showToast(`✓ Købt: ${item.name}`);
+}
+
+async function setItemChecked(id, isChecked) {
+  if (!currentList) return;
+  const item = items.find(entry => entry.id === id);
+  if (!item || item.is_checked === isChecked) return;
+  const { error } = await db.from("grocery_items")
+    .update({ is_checked: isChecked })
+    .eq("list_id", currentList.id)
+    .eq("id", id);
+  if (error) {
+    showToast(`Kunne ikke opdatere varen: ${error.message}`);
+    render();
+    return;
+  }
+  item.is_checked = isChecked;
+  render();
+  if (isChecked) showToast(`✓ Købt: ${item.name}`);
 }
 
 async function changeItemCount(id, delta) {
@@ -745,7 +766,7 @@ async function copyMarkdown() {
       markdown += `## ${category}\n` + categoryItems.map(item => {
         const meta = [item.qty, item.store].filter(Boolean).join(" - ");
         const count = Number.isInteger(item.item_count) && item.item_count > 1 ? ` ×${item.item_count}` : "";
-        return `- [ ] ${item.name}${count}${meta ? ` (${meta})` : ""}`;
+        return `- [${item.is_checked ? "x" : " "}] ${item.name}${count}${meta ? ` (${meta})` : ""}`;
       }).join("\n") + "\n\n";
     }
   });
@@ -787,7 +808,7 @@ function render() {
   }
 
   CATEGORIES.forEach(category => {
-    const categoryItems = filtered.filter(item => item.category === category);
+    const categoryItems = filtered.filter(item => !item.is_checked && item.category === category);
     if (!categoryItems.length) return;
     const card = document.createElement("section");
     card.className = "card";
@@ -795,64 +816,81 @@ function render() {
     title.className = "category-title";
     title.textContent = category;
     card.appendChild(title);
-    categoryItems.forEach(item => {
-      const row = document.createElement("div");
-      row.className = "item";
-      const left = document.createElement("label");
-      left.className = "item-left";
-      const checkbox = document.createElement("input");
-      checkbox.type = "checkbox";
-      checkbox.dataset.itemId = item.id;
-      checkbox.setAttribute("aria-label", `Markér ${item.name} som købt`);
-      const name = document.createElement("span");
-      name.className = "item-name";
-      name.textContent = item.name;
-      left.append(checkbox, name);
-      const count = Number.isInteger(item.item_count) && item.item_count > 0 ? item.item_count : 1;
-      const countControls = document.createElement("span");
-      countControls.className = "item-count";
-      const decrease = document.createElement("button");
-      decrease.type = "button";
-      decrease.dataset.countId = item.id;
-      decrease.dataset.delta = "-1";
-      decrease.setAttribute("aria-label", `Reducer antal ${item.name}`);
-      decrease.textContent = "−";
-      decrease.disabled = count <= 1;
-      const countValue = document.createElement("span");
-      countValue.className = "item-count-value";
-      countValue.textContent = String(count);
-      countValue.setAttribute("aria-label", `Antal: ${count}`);
-      const increase = document.createElement("button");
-      increase.type = "button";
-      increase.dataset.countId = item.id;
-      increase.dataset.delta = "1";
-      increase.setAttribute("aria-label", `Øg antal ${item.name}`);
-      increase.textContent = "+";
-      countControls.append(decrease, countValue, increase);
-      left.appendChild(countControls);
-      if (item.qty) {
-        const badge = document.createElement("span");
-        badge.className = "badge";
-        badge.textContent = item.qty;
-        left.appendChild(badge);
-      }
-      if (item.store) {
-        const badge = document.createElement("span");
-        badge.className = "badge store";
-        badge.textContent = item.store;
-        left.appendChild(badge);
-      }
-      const remove = document.createElement("button");
-      remove.type = "button";
-      remove.className = "delete-btn";
-      remove.dataset.deleteId = item.id;
-      remove.setAttribute("aria-label", `Slet ${item.name}`);
-      remove.textContent = "✕";
-      row.append(left, remove);
-      card.appendChild(row);
-    });
+    categoryItems.forEach(item => card.appendChild(renderItemRow(item)));
     container.appendChild(card);
   });
+
+  const checkedItems = filtered.filter(item => item.is_checked);
+  if (checkedItems.length) {
+    const card = document.createElement("section");
+    card.className = "card checked-items";
+    const title = document.createElement("h2");
+    title.className = "category-title";
+    title.textContent = "Købt";
+    card.appendChild(title);
+    checkedItems.forEach(item => card.appendChild(renderItemRow(item)));
+    container.appendChild(card);
+  }
+}
+
+function renderItemRow(item) {
+  const row = document.createElement("div");
+  row.className = `item${item.is_checked ? " checked" : ""}`;
+  const left = document.createElement("label");
+  left.className = "item-left";
+  const checkbox = document.createElement("input");
+  checkbox.type = "checkbox";
+  checkbox.checked = Boolean(item.is_checked);
+  checkbox.dataset.itemId = item.id;
+  checkbox.setAttribute("aria-label", item.is_checked
+    ? `Markér ${item.name} som ikke købt`
+    : `Markér ${item.name} som købt`);
+  const name = document.createElement("span");
+  name.className = "item-name";
+  name.textContent = item.name;
+  left.append(checkbox, name);
+  const count = Number.isInteger(item.item_count) && item.item_count > 0 ? item.item_count : 1;
+  const countControls = document.createElement("span");
+  countControls.className = "item-count";
+  const decrease = document.createElement("button");
+  decrease.type = "button";
+  decrease.dataset.countId = item.id;
+  decrease.dataset.delta = "-1";
+  decrease.setAttribute("aria-label", `Reducer antal ${item.name}`);
+  decrease.textContent = "−";
+  decrease.disabled = count <= 1;
+  const countValue = document.createElement("span");
+  countValue.className = "item-count-value";
+  countValue.textContent = String(count);
+  countValue.setAttribute("aria-label", `Antal: ${count}`);
+  const increase = document.createElement("button");
+  increase.type = "button";
+  increase.dataset.countId = item.id;
+  increase.dataset.delta = "1";
+  increase.setAttribute("aria-label", `Øg antal ${item.name}`);
+  increase.textContent = "+";
+  countControls.append(decrease, countValue, increase);
+  left.appendChild(countControls);
+  if (item.qty) {
+    const badge = document.createElement("span");
+    badge.className = "badge";
+    badge.textContent = item.qty;
+    left.appendChild(badge);
+  }
+  if (item.store) {
+    const badge = document.createElement("span");
+    badge.className = "badge store";
+    badge.textContent = item.store;
+    left.appendChild(badge);
+  }
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = "delete-btn";
+  remove.dataset.deleteId = item.id;
+  remove.setAttribute("aria-label", `Slet ${item.name}`);
+  remove.textContent = "✕";
+  row.append(left, remove);
+  return row;
 }
 
 function toggleVoice() {
