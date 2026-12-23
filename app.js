@@ -37,6 +37,14 @@ $("settingsBtn").addEventListener("click", () => $("settingsBox").classList.togg
 $("saveKeyBtn").addEventListener("click", saveApiKey);
 $("copyBtn").addEventListener("click", copyMarkdown);
 $("clearBtn").addEventListener("click", clearAll);
+$("shareBtn").addEventListener("click", openShareModal);
+$("shareCloseBtn").addEventListener("click", closeShareModal);
+$("shareModal").addEventListener("click", event => {
+  if (event.target === $("shareModal")) closeShareModal();
+});
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && !$("shareModal").hidden) closeShareModal();
+});
 $("runBtn").addEventListener("click", handleCommand);
 $("micBtn").addEventListener("click", toggleVoice);
 $("commandInput").addEventListener("keydown", event => {
@@ -165,7 +173,8 @@ async function selectList(listId) {
   stopRealtime();
   currentList = chosen;
   localStorage.setItem(`selected_list_${currentUser.id}`, chosen.id);
-  $("membersCard").hidden = chosen.role !== "admin";
+  $("shareBtn").hidden = chosen.role !== "admin";
+  if (chosen.role !== "admin") closeShareModal();
   activeStoreFilter = "Alle";
   await loadItems();
   if (chosen.role === "admin") await loadMembers();
@@ -223,6 +232,23 @@ async function migrateLocalItemsIfNeeded() {
   localStorage.setItem(migrationKey, "true");
   await loadItems();
   showToast("Din tidligere indkøbsliste er flyttet til din konto.");
+}
+
+async function openShareModal() {
+  if (!currentList || currentList.role !== "admin") return;
+  $("shareModal").hidden = false;
+  document.body.style.overflow = "hidden";
+  try {
+    await loadMembers();
+  } catch (error) {
+    showToast(`Kunne ikke hente medlemmer: ${error.message}`);
+  }
+  $("inviteEmail").focus();
+}
+
+function closeShareModal() {
+  $("shareModal").hidden = true;
+  document.body.style.overflow = "";
 }
 
 async function loadMembers() {
