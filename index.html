@@ -54,6 +54,14 @@
     .share-window-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
     .share-window-header h2 { margin: 0; }
     .share-close { background: transparent; color: var(--muted); font-size: 1.1rem; padding: 4px 8px; }
+    .meal-plan-window { width: min(600px, 100%); max-height: calc(100vh - 32px); overflow-y: auto; }
+    .meal-plan-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+    .meal-day { padding: 12px 0; border-bottom: 1px solid var(--border); }
+    .meal-day:last-child { border-bottom: 0; }
+    .meal-day h3 { margin: 0 0 4px; font-size: 1rem; }
+    .meal-day p { margin: 4px 0; }
+    .meal-day ul { margin: 6px 0 0; padding-left: 22px; }
+    .meal-plan-message { min-height: 1.2em; }
     .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: #1f2937; color: #fff; padding: 10px 18px; border-radius: 999px; font-size: 0.9rem; opacity: 0; pointer-events: none; transition: 0.25s; z-index: 99; max-width: calc(100vw - 32px); text-align: center; }
     .toast.show { opacity: 1; }
     [hidden] { display: none !important; }
@@ -98,6 +106,7 @@
         <button class="btn-secondary" id="settingsBtn" title="AI-indstillinger" aria-label="AI-indstillinger">⚙️</button>
         <button class="btn-secondary" id="copyBtn" title="Kopiér Markdown" aria-label="Kopiér Markdown">📋</button>
         <button class="btn-secondary" id="signOutBtn">Log ud</button>
+        <button class="btn-primary" id="mealPlanBtn">Uge-madplan</button>
         <button class="btn-primary" id="shareBtn" hidden>Del liste</button>
         <button class="btn-danger" id="clearBtn">Tøm</button>
       </div>
@@ -138,9 +147,25 @@
       <div id="membersList" style="margin-top:10px;"></div>
     </section>
   </div>
+  <div class="share-modal" id="mealPlanModal" role="dialog" aria-modal="true" aria-labelledby="mealPlanTitle" hidden>
+    <section class="card meal-plan-window">
+      <div class="share-window-header">
+        <h2 id="mealPlanTitle">Generér uge-madplan</h2>
+        <button class="share-close" id="mealPlanCloseBtn" type="button" aria-label="Luk">✕</button>
+      </div>
+      <label for="mealPlanPreferences">Ønsker eller hensyn (valgfrit)</label>
+      <input id="mealPlanPreferences" type="text" placeholder="F.eks. vegetarisk, budgetvenligt eller uden nødder" />
+      <div class="meal-plan-actions">
+        <button class="btn-primary" id="generateMealPlanBtn" type="button">Generér 7 dage</button>
+        <button class="btn-secondary" id="addMealIngredientsBtn" type="button" disabled>Tilføj ingredienser til listen</button>
+      </div>
+      <p class="hint meal-plan-message" id="mealPlanMessage" role="status" aria-live="polite"></p>
+      <div id="mealPlanResults"></div>
+    </section>
+  </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="supabase-config.js"></script>
-  <script src="app.js?v=2"></script>
+  <script src="app.js?v=4"></script>
 </body>
 </html>

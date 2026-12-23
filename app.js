@@ -22,6 +22,7 @@ let activeStoreFilter = "Alle";
 let realtimeChannel = null;
 let toastTimer;
 let recognition = null;
+let mealPlan = [];
 
 const $ = id => document.getElementById(id);
 
@@ -37,6 +38,13 @@ $("settingsBtn").addEventListener("click", () => $("settingsBox").classList.togg
 $("saveKeyBtn").addEventListener("click", saveApiKey);
 $("copyBtn").addEventListener("click", copyMarkdown);
 $("clearBtn").addEventListener("click", clearAll);
+$("mealPlanBtn").addEventListener("click", openMealPlan);
+$("mealPlanCloseBtn").addEventListener("click", closeMealPlan);
+$("mealPlanModal").addEventListener("click", event => {
+  if (event.target === $("mealPlanModal")) closeMealPlan();
+});
+$("generateMealPlanBtn").addEventListener("click", generateMealPlan);
+$("addMealIngredientsBtn").addEventListener("click", addMealIngredients);
 const shareButton = $("shareBtn");
 const shareModal = $("shareModal");
 const legacyMembersCard = $("membersCard");
@@ -47,6 +55,7 @@ if (shareModal) shareModal.addEventListener("click", event => {
 });
 document.addEventListener("keydown", event => {
   if (event.key === "Escape" && shareModal && !shareModal.hidden) closeShareModal();
+  if (event.key === "Escape" && !$("mealPlanModal").hidden) closeMealPlan();
 });
 $("runBtn").addEventListener("click", handleCommand);
 $("micBtn").addEventListener("click", toggleVoice);
@@ -321,6 +330,152 @@ function showToast(message) {
   toastTimer = setTimeout(() => toast.classList.remove("show"), 3200);
 }
 
+function openMealPlan() {
+  $("mealPlanModal").hidden = false;
+  document.body.style.overflow = "hidden";
+}
+
+function closeMealPlan() {
+  $("mealPlanModal").hidden = true;
+  document.body.style.overflow = "";
+}
+
+async function requestGeminiJson(prompt) {
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      contents: [{ parts: [{ text: prompt }] }],
+      generationConfig: { responseMimeType: "application/json" }
+    })
+  });
+  const data = await response.json();
+  if (!response.ok || data.error) {
+    throw new Error(data.error?.message || `Serveren svarede med status ${response.status}.`);
+  }
+  const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+  if (!text) throw new Error("AI'en returnerede ikke et svar.");
+  return JSON.parse(text);
+}
+
+async function generateMealPlan() {
+  if (!apiKey) {
+    $("mealPlanMessage").textContent = "Indsæt først din Gemini API-nøgle under ⚙️.";
+    return;
+  }
+
+  const button = $("generateMealPlanBtn");
+  const addButton = $("addMealIngredientsBtn");
+  button.disabled = true;
+  button.textContent = "Genererer...";
+  $("mealPlanMessage").textContent = "";
+  addButton.disabled = true;
+
+  const preferences = $("mealPlanPreferences").value.trim();
+  const prompt = `Lav en varieret dansk aftensmadsmadplan for syv dage, mandag til søndag.
+Brugerens ønsker og hensyn: ${JSON.stringify(preferences || "Ingen særlige ønsker")}
+Returner KUN gyldig JSON i dette format:
+{"days":[{"day":"Mandag","meal":"Retnavn","description":"Kort beskrivelse","ingredients":[{"name":"Ingrediens","qty":"Mængde","category":"En af disse kategorier"}]}]}
+Lav præcis syv dage med forskellige, realistiske hverdagsretter. Ingredienser skal have mængder til 2-4 personer.
+Gyldige kategorier: ${JSON.stringify(CATEGORIES)}`;
+
+  try {
+    const reply = await requestGeminiJson(prompt);
+    if (!Array.isArray(reply.days) || reply.days.length !== 7) {
+      throw new Error("AI'en returnerede ikke en madplan med syv dage.");
+    }
+    mealPlan = reply.days.map((day, index) => {
+      if (!day || typeof day.meal !== "string" || !day.meal.trim() || !Array.isArray(day.ingredients)) {
+        throw new Error(`Madplanen mangler en ret eller ingredienser for dag ${index + 1}.`);
+      }
+      return {
+        day: typeof day.day === "string" && day.day.trim() ? day.day.trim() : `Dag ${index + 1}`,
+        meal: day.meal.trim(),
+        description: typeof day.description === "string" ? day.description.trim() : "",
+        ingredients: day.ingredients
+          .filter(ingredient => ingredient && typeof ingredient.name === "string" && ingredient.name.trim())
+          .map(ingredient => ({
+            name: ingredient.name.trim(),
+            qty: typeof ingredient.qty === "string" ? ingredient.qty.trim() : "",
+            category: CATEGORIES.includes(ingredient.category) ? ingredient.category : "Øvrige varer"
+          }))
+      };
+    });
+    renderMealPlan();
+    addButton.disabled = !mealPlan.some(day => day.ingredients.length);
+    $("mealPlanMessage").textContent = "Madplanen er klar. Tilføj alle ingredienser til din indkøbsliste, når du er klar.";
+  } catch (error) {
+    mealPlan = [];
+    $("mealPlanResults").replaceChildren();
+    $("mealPlanMessage").textContent = `Kunne ikke generere madplanen: ${error.message}`;
+  } finally {
+    button.disabled = false;
+    button.textContent = "Generér 7 dage";
+  }
+}
+
+function renderMealPlan() {
+  const results = $("mealPlanResults");
+  results.replaceChildren();
+  mealPlan.forEach(day => {
+    const section = document.createElement("section");
+    section.className = "meal-day";
+    const heading = document.createElement("h3");
+    heading.textContent = `${day.day}: ${day.meal}`;
+    section.appendChild(heading);
+    if (day.description) {
+      const description = document.createElement("p");
+      description.className = "muted";
+      description.textContent = day.description;
+      section.appendChild(description);
+    }
+    const ingredients = document.createElement("ul");
+    day.ingredients.forEach(ingredient => {
+      const item = document.createElement("li");
+      item.textContent = `${ingredient.name}${ingredient.qty ? ` – ${ingredient.qty}` : ""}`;
+      ingredients.appendChild(item);
+    });
+    section.appendChild(ingredients);
+    results.appendChild(section);
+  });
+}
+
+async function addMealIngredients() {
+  if (!mealPlan.length || !currentList) return;
+  const previousItems = items.map(item => ({ ...item }));
+  const nextItems = [...previousItems];
+  let added = 0;
+
+  mealPlan.flatMap(day => day.ingredients).forEach(ingredient => {
+    const existing = nextItems.find(item => item.name.trim().toLocaleLowerCase("da") === ingredient.name.toLocaleLowerCase("da"));
+    if (existing) {
+      if (ingredient.qty && !existing.qty.includes(ingredient.qty)) {
+        existing.qty = existing.qty ? `${existing.qty}, ${ingredient.qty}` : ingredient.qty;
+      }
+      return;
+    }
+    nextItems.push({
+      id: crypto.randomUUID(),
+      name: ingredient.name,
+      qty: ingredient.qty,
+      store: "",
+      category: ingredient.category
+    });
+    added++;
+  });
+
+  const button = $("addMealIngredientsBtn");
+  button.disabled = true;
+  try {
+    await persistItems(nextItems, previousItems);
+    showToast(added ? `${added} ingredienser tilføjet til indkøbslisten.` : "Ingredienserne findes allerede på indkøbslisten.");
+  } catch (error) {
+    showToast(`Kunne ikke tilføje ingredienser: ${error.message}`);
+    button.disabled = false;
+  }
+}
+
 async function persistItems(nextItems, previousItems = items) {
   if (!currentList) throw new Error("Vælg en indkøbsliste først.");
   const normalized = nextItems.map(item => ({
@@ -368,22 +523,7 @@ Nuværende liste: ${JSON.stringify(itemsAtRequest)}
 Brugerens besked: ${JSON.stringify(raw)}
 Undgå dubletter, og fjern varer brugeren siger, at de har købt. Returner KUN JSON:
 {"items":[{"id":"eksisterende-id-eller-nyt","name":"Varenavn","qty":"","store":"","category":"Kategori"}],"message":"Kort svar på dansk"}`;
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const response = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { responseMimeType: "application/json" }
-      })
-    });
-    const data = await response.json();
-    if (!response.ok || data.error) {
-      throw new Error(data.error?.message || `Serveren svarede med status ${response.status}.`);
-    }
-    const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!text) throw new Error("AI'en returnerede ikke et svar.");
-    const reply = JSON.parse(text);
+    const reply = await requestGeminiJson(prompt);
     if (!Array.isArray(reply.items)) throw new Error("AI-svaret indeholder ikke en gyldig indkøbsliste.");
     const existingIds = new Set(itemsAtRequest.map(item => item.id));
     const nextItems = reply.items
