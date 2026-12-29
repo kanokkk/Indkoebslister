@@ -554,12 +554,12 @@ function closeMealPlan() {
   document.body.style.overflow = "";
 }
 
- function requestGeminiJson(prompt, { googleSearch = false } = {}) {
+async function requestGeminiJson(prompt, { googleSearch = false } = {}) {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`;
   const requestBody = {
     contents: [{ parts: [{ text: prompt }] }],
     generationConfig: { responseMimeType: "application/json" }
-  };async
+  };
   if (googleSearch) requestBody.tools = [{ google_search: {} }];
   const response = await fetch(endpoint, {
     method: "POST",
@@ -611,27 +611,6 @@ Gyldige kategorier: ${JSON.stringify(CATEGORIES)}`;
         recipeUrl = new URL(day.recipeUrl);
       } catch {
         throw new Error(`Opskriften "${day.meal}" mangler et gyldigt link til DK-Kogebogen.`);
-async function requestGeminiJson(prompt) {
-  const endpoint = ["https://", "generativelanguage.", "googleapis.com", "/v1beta/models/gemini-3.5-flash-lite:generateContent?key="].join("") + encodeURIComponent(apiKey);
-  const response = await fetch(endpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: { responseMimeType: "application/json" }
-    })
-  });
-  const data = await response.json();
-  if (!response.ok || data.error) {
-    throw new Error(data.error?.message || `Serveren svarede med status ${response.status}.`);
-  }
-  const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!text) throw new Error("AI'en returnerede ikke et svar.");
-  return JSON.parse(text);
-}
-
-async function generateMealPlan() {
-  if (!apiKey) {
 async function requestGeminiJson(prompt) {
   const endpoint = ["https://", "generativelanguage.", "googleapis.com", "/v1beta/models/gemini-3.5-flash-lite:generateContent?key="].join("") + encodeURIComponent(apiKey);
   const response = await fetch(endpoint, {
@@ -714,6 +693,44 @@ function renderMealPlan() {
   });
 }
 
+
+function renderMealPlan() {
+  const results = $("mealPlanResults");
+  results.replaceChildren();
+  mealPlan.forEach(day => {
+    const section = document.createElement("section");
+    section.className = "meal-day";
+    const heading = document.createElement("h3");
+    heading.textContent = `${day.day}: ${day.meal}`;
+    section.appendChild(heading);
+    if (day.description) {
+      const description = document.createElement("p");
+      description.className = "muted";
+      description.textContent = day.description;
+      section.appendChild(description);
+    }
+    if (day.preparationSummary) {
+      const preparation = document.createElement("p");
+      preparation.textContent = day.preparationSummary;
+      section.appendChild(preparation);
+    }
+    const ingredients = document.createElement("ul");
+    day.ingredients.forEach(ingredient => {
+      const item = document.createElement("li");
+      item.textContent = `${ingredient.name}${ingredient.qty ? ` – ${ingredient.qty}` : ""}`;
+      ingredients.appendChild(item);
+    });
+    section.appendChild(ingredients);
+    const recipeLink = document.createElement("a");
+    recipeLink.className = "meal-recipe-link";
+    recipeLink.href = day.recipeUrl;
+    recipeLink.target = "_blank";
+    recipeLink.rel = "noopener noreferrer";
+    recipeLink.textContent = "Se opskriften";
+    section.appendChild(recipeLink);
+    results.appendChild(section);
+  });
+}
 
 function formatDateInput(date) {
   const year = date.getFullYear();
