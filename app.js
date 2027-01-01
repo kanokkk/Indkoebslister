@@ -555,24 +555,42 @@ function closeMealPlan() {
 }
 
 async function requestGeminiJson(prompt, { googleSearch = false } = {}) {
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`;
-  const requestBody = {
-    contents: [{ parts: [{ text: prompt }] }],
-    generationConfig: { responseMimeType: "application/json" }
-  };
-  if (googleSearch) requestBody.tools = [{ google_search: {} }];
-  const response = await fetch(endpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(requestBody)
-  });
-  const data = await response.json();
-  if (!response.ok || data.error) {
-    throw new Error(data.error?.message || `Serveren svarede med status ${response.status}.`);
+  const models = ["gemini-2.5-flash-lite", "gemini-2.0-flash-lite"];
+  let lastError;
+
+  for (const model of models) {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const requestBody = {
+      contents: [{ parts: [{ text: prompt }] }],
+      generationConfig: { responseMimeType: "application/json" }
+    };
+    if (googleSearch) requestBody.tools = [{ google_search: {} }];
+
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(requestBody)
+    });
+    const data = await response.json();
+
+    if (response.status === 429 || data.error?.code === 429) {
+      lastError = "Google begrænser eller har opbrugt denne API-nøgels kvote. Vent et øjeblik, og kontroller plan og fakturering på https://aistudio.google.com/rate-limit.";
+      continue;
+    }
+    if (response.status === 404) {
+      lastError = data.error?.message || `Modellen ${model} er ikke tilgængelig.`;
+      continue;
+    }
+    if (!response.ok || data.error) {
+      throw new Error(data.error?.message || `Serveren svarede med status ${response.status}.`);
+    }
+
+    const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (!text) throw new Error("AI'en returnerede ikke et svar.");
+    return JSON.parse(text);
   }
-  const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!text) throw new Error("AI'en returnerede ikke et svar.");
-  return JSON.parse(text);
+
+  throw new Error(lastError || "Ingen tilgængelig Gemini-model kunne behandles.");
 }
 
 async function generateMealPlan() {
