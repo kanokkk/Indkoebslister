@@ -624,7 +624,24 @@ async function requestGeminiJson(prompt, { googleSearch = false } = {}) {
     const data = await response.json();
 
     if (response.status === 429 || data.error?.code === 429) {
-      const retryDetail = data.error?.details?.find(detail =>
+      const errorDetails = Array.isArray(data.error?.details) ? data.error.details : [];
+      const quotaFailures = errorDetails.flatMap(detail =>
+        Array.isArray(detail.violations) ? detail.violations : []
+      );
+      const quotaSummary = quotaFailures
+        .map(violation => {
+          const dimensions = Object.entries(violation.quotaDimensions || {})
+            .map(([key, value]) => `${key}=${value}`)
+            .join(", ");
+          const quota = [
+            violation.quotaMetric || violation.quotaId,
+            violation.quotaValue ? `grænse=${violation.quotaValue}` : "",
+          ].filter(Boolean).join(", ");
+          return [quota, dimensions].filter(Boolean).join("; ");
+        })
+        .filter(Boolean)
+        .join("; ");
+      const retryDetail = errorDetails.find(detail =>
         typeof detail["retryDelay"] === "string"
       );
       const retrySeconds = Number.parseInt(retryDetail?.retryDelay || "", 10);
@@ -632,7 +649,13 @@ async function requestGeminiJson(prompt, { googleSearch = false } = {}) {
         ? retrySeconds
         : 60;
       localStorage.setItem("gemini_quota_cooldown_until", String(Date.now() + cooldownSeconds * 1000));
-      throw new Error(`Google begrænser eller har opbrugt denne API-nøgels kvote. Vent omkring ${cooldownSeconds} sekunder, og kontroller plan og fakturering på https://aistudio.google.com/rate-limit.`);
+      const diagnostic = [
+        `Google afviste ${model} (${data.error?.status || response.status}).`,
+        data.error?.message,
+        quotaSummary ? `Kvote: ${quotaSummary}.` : "",
+        `Vent omkring ${cooldownSeconds} sekunder.`
+      ].filter(Boolean).join(" ");
+      throw new Error(`${diagnostic} Se https://aistudio.google.com/rate-limit.`);
     }
     if (response.status === 404) {
       lastError ||= data.error?.message || `Modellen ${model} er ikke tilgængelig.`;
