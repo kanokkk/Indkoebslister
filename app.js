@@ -30,6 +30,12 @@ $("apiKeyInput").value = apiKey;
 $("authForm").addEventListener("submit", authenticate);
 $("authModeToggle").addEventListener("click", toggleAuthMode);
 $("signOutBtn").addEventListener("click", signOut);
+$("aiOnboardingCloseBtn").addEventListener("click", closeAiOnboarding);
+$("aiOnboardingLaterBtn").addEventListener("click", closeAiOnboarding);
+$("aiOnboardingSaveBtn").addEventListener("click", saveAiOnboardingKey);
+$("aiOnboardingModal").addEventListener("click", event => {
+  if (event.target === $("aiOnboardingModal")) closeAiOnboarding();
+});
 $("listSelect").addEventListener("change", event => {
   selectList(event.target.value).catch(error => showToast(`Kunne ikke åbne listen: ${error.message}`));
 });
@@ -62,6 +68,7 @@ if (shareModal) shareModal.addEventListener("click", event => {
 });
 document.addEventListener("keydown", event => {
   if (event.key === "Escape" && shareModal && !shareModal.hidden) closeShareModal();
+  if (event.key === "Escape" && !$("aiOnboardingModal").hidden) closeAiOnboarding();
   if (event.key === "Escape" && !$("mealPlanModal").hidden) closeMealPlan();
   if (event.key === "Escape" && !$("offerHunterModal").hidden) closeOfferHunter();
 });
@@ -119,8 +126,10 @@ async function authenticate(event) {
       const { data, error } = await db.auth.signUp({ email, password });
       if (error) throw error;
       if (!data.session) {
+        localStorage.setItem("gemini_pending_onboarding_email", email);
         showAuthMessage("Konto oprettet. Tjek din e-mail for at bekræfte adressen, og log derefter ind.");
       } else {
+        localStorage.setItem("gemini_pending_onboarding_email", email);
         showAuthMessage("Konto oprettet.");
       }
     } else {
@@ -139,8 +148,61 @@ async function signOut() {
   if (error) showToast(`Kunne ikke logge ud: ${error.message}`);
 }
 
+function openAiOnboarding() {
+  if (!currentUser) return;
+  $("onboardingApiKey").value = apiKey;
+  $("aiOnboardingMessage").textContent = "";
+  $("aiOnboardingModal").hidden = false;
+  document.body.style.overflow = "hidden";
+  $("onboardingApiKey").focus();
+}
+
+function closeAiOnboarding() {
+  if (!$("aiOnboardingModal").hidden) {
+    $("aiOnboardingModal").hidden = true;
+    document.body.style.overflow = "";
+  }
+}
+
+async function saveAiOnboardingKey() {
+  const key = $("onboardingApiKey").value.trim();
+  if (!key) {
+    $("aiOnboardingMessage").textContent = "Indsæt en Google Gemini API-nøgle først.";
+    return;
+  }
+
+  const saveButton = $("aiOnboardingSaveBtn");
+  saveButton.disabled = true;
+  $("aiOnboardingMessage").textContent = "Kontrollerer API-nøglen...";
+  try {
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`
+    );
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.error?.message || "Google kunne ikke godkende API-nøglen.");
+    }
+  } catch (error) {
+    $("aiOnboardingMessage").textContent = `Nøglen kunne ikke godkendes: ${error.message}`;
+    return;
+  } finally {
+    saveButton.disabled = false;
+  }
+
+  apiKey = key;
+  $("apiKeyInput").value = key;
+  localStorage.setItem("gemini_api_key", key);
+  if (currentUser) {
+    localStorage.removeItem("gemini_pending_onboarding_email");
+    localStorage.setItem(`gemini_onboarding_completed_${currentUser.id}`, "true");
+  }
+  closeAiOnboarding();
+  showToast("Google Gemini er konfigureret.");
+}
+
 async function handleSession(session) {
   if (!session?.user) {
+    if (!$("aiOnboardingModal").hidden) closeAiOnboarding();
     currentUser = null;
     currentList = null;
     accessibleLists = [];
@@ -160,6 +222,16 @@ async function handleSession(session) {
     await loadLists();
   } catch (error) {
     showToast(`Kunne ikke hente dine indkøbslister: ${error.message}`);
+  }
+  const pendingEmail = localStorage.getItem("gemini_pending_onboarding_email");
+  const onboardingCompleted = localStorage.getItem(`gemini_onboarding_completed_${currentUser.id}`) === "true";
+  if (!onboardingCompleted && apiKey) {
+    localStorage.removeItem("gemini_pending_onboarding_email");
+    localStorage.setItem(`gemini_onboarding_completed_${currentUser.id}`, "true");
+  }
+  const onboardingStillPending = localStorage.getItem("gemini_pending_onboarding_email");
+  if (!onboardingCompleted && pendingEmail === (currentUser.email || "").toLowerCase()) {
+    if (onboardingStillPending && !apiKey) openAiOnboarding();
   }
 }
 
@@ -367,6 +439,10 @@ async function inviteMember(event) {
 function saveApiKey() {
   apiKey = $("apiKeyInput").value.trim();
   localStorage.setItem("gemini_api_key", apiKey);
+  if (apiKey && currentUser) {
+    localStorage.removeItem("gemini_pending_onboarding_email");
+    localStorage.setItem(`gemini_onboarding_completed_${currentUser.id}`, "true");
+  }
   $("settingsBox").classList.remove("open");
   showToast("API-nøgle gemt på denne enhed.");
 }
