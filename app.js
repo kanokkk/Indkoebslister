@@ -555,9 +555,37 @@ function closeMealPlan() {
 }
 
 async function requestGeminiJson(prompt, { googleSearch = false } = {}) {
-  const models = ["gemini-2.5-flash-lite", "gemini-2.0-flash-lite"];
+  const preferredModels = [];
   let lastError;
 
+  try {
+    const modelsResponse = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`
+    );
+    const modelsData = await modelsResponse.json();
+    if (modelsResponse.ok && Array.isArray(modelsData.models)) {
+      const available = modelsData.models
+        .filter(model =>
+          Array.isArray(model.supportedGenerationMethods)
+          && model.supportedGenerationMethods.includes("generateContent")
+        )
+        .map(model => model.name?.replace(/^models\//, ""))
+        .filter(Boolean);
+      preferredModels.push(
+        ...available.filter(name => name.includes("flash-lite")),
+        ...available.filter(name => name.includes("flash") && !name.includes("flash-lite")),
+        ...available.filter(name => name.includes("pro"))
+      );
+    }
+  } catch (error) {
+    lastError = error.message;
+  }
+
+  if (!preferredModels.length) {
+    preferredModels.push("gemini-2.5-flash-lite", "gemini-2.5-flash");
+  }
+
+  const models = [...new Set(preferredModels)].slice(0, 6);
   for (const model of models) {
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
     const requestBody = {
@@ -574,11 +602,15 @@ async function requestGeminiJson(prompt, { googleSearch = false } = {}) {
     const data = await response.json();
 
     if (response.status === 429 || data.error?.code === 429) {
-      lastError = "Google begrænser eller har opbrugt denne API-nøgels kvote. Vent et øjeblik, og kontroller plan og fakturering på https://aistudio.google.com/rate-limit.";
+      lastError ||= "Google begrænser eller har opbrugt denne API-nøgels kvote. Vent et øjeblik, og kontroller plan og fakturering på https://aistudio.google.com/rate-limit.";
       continue;
     }
     if (response.status === 404) {
-      lastError = data.error?.message || `Modellen ${model} er ikke tilgængelig.`;
+      lastError ||= data.error?.message || `Modellen ${model} er ikke tilgængelig.`;
+      continue;
+    }
+    if (response.status === 400) {
+      lastError ||= data.error?.message || `Modellen ${model} kunne ikke behandle forespørgslen.`;
       continue;
     }
     if (!response.ok || data.error) {
