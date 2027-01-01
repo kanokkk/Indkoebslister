@@ -611,88 +611,43 @@ Gyldige kategorier: ${JSON.stringify(CATEGORIES)}`;
         recipeUrl = new URL(day.recipeUrl);
       } catch {
         throw new Error(`Opskriften "${day.meal}" mangler et gyldigt link til DK-Kogebogen.`);
-async function requestGeminiJson(prompt) {
-  const endpoint = ["https://", "generativelanguage.", "googleapis.com", "/v1beta/models/gemini-3.5-flash-lite:generateContent?key="].join("") + encodeURIComponent(apiKey);
-  const response = await fetch(endpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: { responseMimeType: "application/json" }
-    })
-  });
-  const data = await response.json();
-  if (!response.ok || data.error) {
-    throw new Error(data.error?.message || `Serveren svarede med status ${response.status}.`);
-  }
-  const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!text) throw new Error("AI'en returnerede ikke et svar.");
-  return JSON.parse(text);
-}
-
-async function generateMealPlan() {
-  if (!apiKey) {
-    $("mealPlanMessage").textContent = "Indsæt først din Gemini API-nøgle under ⚙️.";
-    return;
-  }
-  const button = $("generateMealPlanBtn");
-  const addButton = $("addMealIngredientsBtn");
-  button.disabled = true;
-  button.textContent = "Genererer...";
-  $("mealPlanMessage").textContent = "";
-  addButton.disabled = true;
-
-  const preferences = $("mealPlanPreferences").value.trim();
-  const prompt = `Lav en varieret dansk aftensmadsmadplan for mandag til søndag (7 dage). Ønsker: ${JSON.stringify(preferences || "Ingen")}. Returner KUN JSON: {"days":[{"day":"Mandag","meal":"Rettens navn","description":"Kort beskrivelse","preparationSummary":"Kort fremgangsmåde","ingredients":[{"name":"Ingrediens","qty":"Mængde","category":"Kategori"}]}]}. Brug kun kategorierne: ${JSON.stringify(CATEGORIES)}`;
-
-  try {
-    const reply = await requestGeminiJson(prompt);
-    if (!Array.isArray(reply.days) || reply.days.length !== 7) throw new Error("Mangler 7 dage.");
-    mealPlan = reply.days.map((day, index) => ({
-      day: day.day || `Dag ${index + 1}`,
-      meal: day.meal.trim(),
-      recipeUrl: "",
-      description: day.description || "",
-      preparationSummary: day.preparationSummary || "",
-      ingredients: (day.ingredients || []).filter(i => i?.name).map(i => ({
-        name: i.name.trim(),
-        qty: i.qty || "",
-        category: CATEGORIES.includes(i.category) ? i.category : "Øvrige varer"
-      }))
-    }));
+      }
+      if (!["https:", "http:"].includes(recipeUrl.protocol) || !recipeUrl.hostname.includes(".")) {
+        throw new Error(`Opskriften "${day.meal}" mangler et gyldigt web-link.`);
+      }
+      if (seenRecipeUrls.has(recipeUrl.href)) {
+        throw new Error("Madplanen indeholder gentagne opskriftslinks. Prøv at generere den igen.");
+      }
+      seenRecipeUrls.add(recipeUrl.href);
+      return {
+        day: typeof day.day === "string" && day.day.trim() ? day.day.trim() : `Dag ${index + 1}`,
+        meal: day.meal.trim(),
+        recipeUrl: recipeUrl.href,
+        description: typeof day.description === "string" ? day.description.trim() : "",
+        preparationSummary: typeof day.preparationSummary === "string" ? day.preparationSummary.trim() : "",
+        ingredients: day.ingredients
+          .filter(ingredient => ingredient && typeof ingredient.name === "string" && ingredient.name.trim())
+          .map(ingredient => ({
+            name: ingredient.name.trim(),
+            qty: typeof ingredient.qty === "string" ? ingredient.qty.trim() : "",
+            category: CATEGORIES.includes(ingredient.category) ? ingredient.category : "Øvrige varer"
+          }))
+      };
+    });
     renderMealPlan();
-    addButton.disabled = !mealPlan.some(d => d.ingredients.length);
+    addButton.disabled = !mealPlan.some(day => day.ingredients.length);
     $("exportMealPlanBtn").disabled = false;
-    $("mealPlanMessage").textContent = "Madplanen er klar!";
+    $("mealPlanMessage").textContent = "Madplanen er klar. Tilføj alle ingredienser til din indkøbsliste, når du er klar.";
   } catch (error) {
     mealPlan = [];
     $("mealPlanResults").replaceChildren();
     $("exportMealPlanBtn").disabled = true;
-    $("mealPlanMessage").textContent = `Fejl: ${error.message}`;
+    $("mealPlanMessage").textContent = `Kunne ikke generere madplanen: ${error.message}`;
   } finally {
     button.disabled = false;
     button.textContent = "Generér 7 dage";
   }
 }
-
-function renderMealPlan() {
-  const results = $("mealPlanResults");
-  results.replaceChildren();
-  mealPlan.forEach(day => {
-    const section = document.createElement("section");
-    section.className = "meal-day";
-    section.innerHTML = `<h3>${day.day}: ${day.meal}</h3><p class="muted">${day.description}</p><p>${day.preparationSummary}</p>`;
-    const ul = document.createElement("ul");
-    day.ingredients.forEach(i => {
-      const li = document.createElement("li");
-      li.textContent = `${i.name}${i.qty ? ` – ${i.qty}` : ""}`;
-      ul.appendChild(li);
-    });
-    section.appendChild(ul);
-    results.appendChild(section);
-  });
-}
-
 
 function renderMealPlan() {
   const results = $("mealPlanResults");
