@@ -1088,7 +1088,7 @@ Undgå dubletter. Bevar eksisterende varers is_checked-status uændret, medmindr
     showToast(`Fejl: ${error.message}`);
   } finally {
     button.disabled = false;
-    button.textContent = "Kør";
+    button.textContent = "Tilføj";
   }
 }
 
