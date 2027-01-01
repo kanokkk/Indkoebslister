@@ -123,7 +123,12 @@ async function authenticate(event) {
     const email = $("authEmail").value.trim().toLowerCase();
     const password = $("authPassword").value;
     if (authMode === "signup") {
-      const { data, error } = await db.auth.signUp({ email, password });
+      const emailRedirectTo = new URL(".", window.location.href).href;
+      const { data, error } = await db.auth.signUp({
+        email,
+        password,
+        options: { emailRedirectTo }
+      });
       if (error) throw error;
       if (!data.session) {
         localStorage.setItem("gemini_pending_onboarding_email", email);
