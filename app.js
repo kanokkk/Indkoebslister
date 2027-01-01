@@ -558,32 +558,54 @@ async function requestGeminiJson(prompt, { googleSearch = false } = {}) {
   const preferredModels = [];
   let lastError;
 
+  const quotaCooldownUntil = Number(localStorage.getItem("gemini_quota_cooldown_until") || 0);
+  if (quotaCooldownUntil > Date.now()) {
+    const seconds = Math.ceil((quotaCooldownUntil - Date.now()) / 1000);
+    throw new Error(`Google begrænser API-nøglen i øjeblikket. Vent omkring ${seconds} sekunder, og prøv igen.`);
+  }
+
+  let cachedModels = [];
   try {
-    const modelsResponse = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`
-    );
-    const modelsData = await modelsResponse.json();
-    if (modelsResponse.ok && Array.isArray(modelsData.models)) {
-      const available = modelsData.models
-        .filter(model =>
-          Array.isArray(model.supportedGenerationMethods)
-          && model.supportedGenerationMethods.includes("generateContent")
-        )
-        .map(model => model.name?.replace(/^models\//, ""))
-        .filter(Boolean);
-      preferredModels.push(
-        ...available.filter(name => name.includes("flash-lite")),
-        ...available.filter(name => name.includes("flash") && !name.includes("flash-lite")),
-        ...available.filter(name => name.includes("pro"))
+    cachedModels = JSON.parse(localStorage.getItem("gemini_available_models") || "[]");
+  } catch {
+    cachedModels = [];
+  }
+  const cacheUntil = Number(localStorage.getItem("gemini_available_models_until") || 0);
+  if (cacheUntil > Date.now() && Array.isArray(cachedModels) && cachedModels.length) {
+    preferredModels.push(...cachedModels);
+  } else {
+    try {
+      const modelsResponse = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`
       );
+      const modelsData = await modelsResponse.json();
+      if (modelsResponse.ok && Array.isArray(modelsData.models)) {
+        const available = modelsData.models
+          .filter(model =>
+            Array.isArray(model.supportedGenerationMethods)
+            && model.supportedGenerationMethods.includes("generateContent")
+          )
+          .map(model => model.name?.replace(/^models\//, ""))
+          .filter(Boolean);
+        preferredModels.push(
+          ...available.filter(name => name.includes("flash-lite")),
+          ...available.filter(name => name.includes("flash") && !name.includes("flash-lite")),
+          ...available.filter(name => name.includes("pro"))
+        );
+        if (preferredModels.length) {
+          localStorage.setItem("gemini_available_models", JSON.stringify([...new Set(preferredModels)]));
+          localStorage.setItem("gemini_available_models_until", String(Date.now() + 24 * 60 * 60 * 1000));
+        }
+      }
+    } catch (error) {
+      lastError = error.message;
     }
-  } catch (error) {
-    lastError = error.message;
   }
 
   if (!preferredModels.length) {
     preferredModels.push("gemini-2.5-flash-lite", "gemini-2.5-flash");
   }
+  preferredModels.push("gemini-2.5-flash-lite", "gemini-2.5-flash");
 
   const models = [...new Set(preferredModels)].slice(0, 6);
   for (const model of models) {
@@ -602,8 +624,15 @@ async function requestGeminiJson(prompt, { googleSearch = false } = {}) {
     const data = await response.json();
 
     if (response.status === 429 || data.error?.code === 429) {
-      lastError ||= "Google begrænser eller har opbrugt denne API-nøgels kvote. Vent et øjeblik, og kontroller plan og fakturering på https://aistudio.google.com/rate-limit.";
-      continue;
+      const retryDetail = data.error?.details?.find(detail =>
+        typeof detail["retryDelay"] === "string"
+      );
+      const retrySeconds = Number.parseInt(retryDetail?.retryDelay || "", 10);
+      const cooldownSeconds = Number.isFinite(retrySeconds) && retrySeconds > 0
+        ? retrySeconds
+        : 60;
+      localStorage.setItem("gemini_quota_cooldown_until", String(Date.now() + cooldownSeconds * 1000));
+      throw new Error(`Google begrænser eller har opbrugt denne API-nøgels kvote. Vent omkring ${cooldownSeconds} sekunder, og kontroller plan og fakturering på https://aistudio.google.com/rate-limit.`);
     }
     if (response.status === 404) {
       lastError ||= data.error?.message || `Modellen ${model} er ikke tilgængelig.`;
