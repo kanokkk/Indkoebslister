@@ -691,40 +691,26 @@ async function generateMealPlan() {
   addButton.disabled = true;
 
   const preferences = $("mealPlanPreferences").value.trim();
-  const prompt = `Find syv varierede opskrifter fra pålidelige madopskriftssider, og lav en dansk aftensmadsmadplan for mandag til søndag.
+  const prompt = `Lav en varieret dansk aftensmadsmadplan for mandag til søndag ud fra din generelle madlavningsviden. Du har ikke adgang til websøgning.
 Brugerens ønsker og hensyn: ${JSON.stringify(preferences || "Ingen særlige ønsker")}
 Returner KUN gyldig JSON i dette format:
-{"days":[{"day":"Mandag","meal":"Opskriftens titel","recipeUrl":"https://example.com/opskrift","description":"Kort selvformuleret beskrivelse af retten","preparationSummary":"Kort selvformuleret fremgangsmåde på 2-3 sætninger","ingredients":[{"name":"Ingrediens","qty":"Mængde","category":"En af disse kategorier"}]}]}
-Vigtigt: Brug opskrifter fra forskellige pålidelige madopskriftssider. recipeUrl skal være et direkte link til den konkrete opskrift, ikke en søgeside. Opfind aldrig URL'er; hvis du ikke kan finde et direkte opskriftslink, vælg en anden opskrift. Lav præcis syv forskellige hverdagsretter og ingredienser til 2-4 personer. Skriv kun en kort, selvstændig opsummering af tilberedningen, ikke opskriftens fulde tekst.
+{"days":[{"day":"Mandag","meal":"Rettens navn","description":"Kort beskrivelse af retten","preparationSummary":"Kort fremgangsmåde på 2-3 sætninger","ingredients":[{"name":"Ingrediens","qty":"Mængde","category":"En af disse kategorier"}]}]}
+Lav præcis syv forskellige hverdagsretter og ingredienser til 2-4 personer. Skriv kun en kort fremgangsmåde, ikke en lang opskrift. Returner ikke links eller URL'er.
 Gyldige kategorier: ${JSON.stringify(CATEGORIES)}`;
 
   try {
-    const reply = await requestGeminiJson(prompt, { googleSearch: true });
+    const reply = await requestGeminiJson(prompt);
     if (!Array.isArray(reply.days) || reply.days.length !== 7) {
       throw new Error("AI'en returnerede ikke en madplan med syv dage.");
     }
-    const seenRecipeUrls = new Set();
     mealPlan = reply.days.map((day, index) => {
       if (!day || typeof day.meal !== "string" || !day.meal.trim() || !Array.isArray(day.ingredients)) {
         throw new Error(`Madplanen mangler en ret eller ingredienser for dag ${index + 1}.`);
       }
-      let recipeUrl;
-      try {
-        recipeUrl = new URL(day.recipeUrl);
-      } catch {
-        throw new Error(`Opskriften "${day.meal}" mangler et gyldigt link til DK-Kogebogen.`);
-      }
-      if (!["https:", "http:"].includes(recipeUrl.protocol) || !recipeUrl.hostname.includes(".")) {
-        throw new Error(`Opskriften "${day.meal}" mangler et gyldigt web-link.`);
-      }
-      if (seenRecipeUrls.has(recipeUrl.href)) {
-        throw new Error("Madplanen indeholder gentagne opskriftslinks. Prøv at generere den igen.");
-      }
-      seenRecipeUrls.add(recipeUrl.href);
       return {
         day: typeof day.day === "string" && day.day.trim() ? day.day.trim() : `Dag ${index + 1}`,
         meal: day.meal.trim(),
-        recipeUrl: recipeUrl.href,
+        recipeUrl: "",
         description: typeof day.description === "string" ? day.description.trim() : "",
         preparationSummary: typeof day.preparationSummary === "string" ? day.preparationSummary.trim() : "",
         ingredients: day.ingredients
@@ -778,13 +764,6 @@ function renderMealPlan() {
       ingredients.appendChild(item);
     });
     section.appendChild(ingredients);
-    const recipeLink = document.createElement("a");
-    recipeLink.className = "meal-recipe-link";
-    recipeLink.href = day.recipeUrl;
-    recipeLink.target = "_blank";
-    recipeLink.rel = "noopener noreferrer";
-    recipeLink.textContent = "Se opskriften";
-    section.appendChild(recipeLink);
     results.appendChild(section);
   });
 }
@@ -857,7 +836,7 @@ function exportMealPlanToCalendar() {
       meal.description,
       meal.preparationSummary ? `Kort fremgangsmåde: ${meal.preparationSummary}` : "",
       `Ingredienser: ${meal.ingredients.map(item => `${item.name}${item.qty ? ` (${item.qty})` : ""}`).join(", ")}`,
-      `Opskrift: ${meal.recipeUrl}`
+      meal.recipeUrl ? `Opskrift: ${meal.recipeUrl}` : ""
     ].filter(Boolean).join("\n\n");
     lines.push(
       "BEGIN:VEVENT",
@@ -867,7 +846,7 @@ function exportMealPlanToCalendar() {
       `DTEND:${end}`,
       `SUMMARY:${escapeIcsText(`Aftensmad: ${meal.meal}`)}`,
       `DESCRIPTION:${escapeIcsText(description)}`,
-      `URL:${escapeIcsText(meal.recipeUrl)}`,
+      ...(meal.recipeUrl ? [`URL:${escapeIcsText(meal.recipeUrl)}`] : []),
       "END:VEVENT"
     );
   });
