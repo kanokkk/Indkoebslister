@@ -224,9 +224,42 @@ async function loadItems() {
     .eq("list_id", currentList.id)
     .order("created_at", { ascending: true });
   if (error) throw error;
-  items = data || [];
+  const loadedItems = data || [];
+  items = loadedItems.map(normalizeItemCountFromQty);
+  const quantityUpdates = items.filter((item, index) =>
+    item.item_count !== loadedItems[index].item_count || item.qty !== loadedItems[index].qty
+  );
+  for (const item of quantityUpdates) {
+    const { error: updateError } = await db.from("grocery_items")
+      .update({ item_count: item.item_count, qty: item.qty })
+      .eq("list_id", currentList.id)
+      .eq("id", item.id);
+    if (updateError) throw updateError;
+  }
   render();
   await migrateLocalItemsIfNeeded();
+}
+
+function normalizeItemCountFromQty(item) {
+  if (typeof item.qty !== "string") return item;
+  const quantityPattern = /(\d+)\s*(stk\.?|styk(?:ke)?r?)/gi;
+  const matches = [...item.qty.matchAll(quantityPattern)];
+  if (!matches.length || item.qty.replace(quantityPattern, "").replace(/[,+\s]/g, "")) return item;
+
+  const units = matches.map(match => {
+    const unit = match[2].toLowerCase().replace(/\.$/, "");
+    return unit.startsWith("styk") ? "stk" : unit;
+  });
+  if (!units.every(unit => unit === units[0])) return item;
+
+  const count = matches.reduce((total, match) => total + Number(match[1]), 0);
+  if (!Number.isSafeInteger(count) || count < 1 || count > 2147483647) return item;
+
+  return {
+    ...item,
+    item_count: count,
+    qty: units[0]
+  };
 }
 
 async function migrateLocalItemsIfNeeded() {
@@ -250,7 +283,8 @@ async function migrateLocalItemsIfNeeded() {
       is_checked: false,
       store: typeof item.store === "string" ? item.store : "",
       category: CATEGORIES.includes(item.category) ? item.category : "Øvrige varer"
-    }));
+    }))
+    .map(normalizeItemCountFromQty);
   if (!migrated.length) {
     localStorage.setItem(migrationKey, "true");
     return;
@@ -949,7 +983,7 @@ async function handleCommand() {
 Kategorier (brug KUN disse eksakte navne): ${JSON.stringify(CATEGORIES)}
 Nuværende liste: ${JSON.stringify(itemsAtRequest)}
 Brugerens besked: ${JSON.stringify(raw)}
-Undgå dubletter. Bevar eksisterende varers is_checked-status uændret, medmindre brugeren specifikt beder om at ændre den. Fjern kun varer, brugeren eksplicit vil fjerne. Returner KUN JSON:
+Undgå dubletter. Bevar eksisterende varers is_checked-status uændret, medmindre brugeren specifikt beder om at ændre den. Fjern kun varer, brugeren eksplicit vil fjerne. item_count er antal hele enheder, som brugeren beder om (f.eks. 3 gulerødder => item_count: 3). Skriv ikke styktal i qty; brug kun qty til vægt eller volumen, f.eks. "800 g". Returner KUN JSON:
 {"items":[{"id":"eksisterende-id-eller-nyt","name":"Varenavn","qty":"","item_count":1,"is_checked":false,"store":"","category":"Kategori"}],"message":"Kort svar på dansk"}`;
     const reply = await requestGeminiJson(prompt);
     if (!Array.isArray(reply.items)) throw new Error("AI-svaret indeholder ikke en gyldig indkøbsliste.");
@@ -969,7 +1003,8 @@ Undgå dubletter. Bevar eksisterende varers is_checked-status uændret, medmindr
           store: typeof item.store === "string" ? item.store : "",
           category: CATEGORIES.includes(item.category) ? item.category : "Øvrige varer"
         };
-      });
+      })
+      .map(normalizeItemCountFromQty);
     await persistItems(nextItems, itemsAtRequest);
     input.value = "";
     showToast(typeof reply.message === "string" ? reply.message : "Listen er opdateret!");
@@ -984,14 +1019,21 @@ Undgå dubletter. Bevar eksisterende varers is_checked-status uændret, medmindr
 async function removeItem(id) {
   const item = items.find(entry => entry.id === id);
   if (!item || !currentList) return;
-  const { error } = await db.from("grocery_items")
+  const { data, error } = await db.from("grocery_items")
     .delete()
     .eq("list_id", currentList.id)
-    .eq("id", id);
+    .eq("id", id)
+    .select("id");
   if (error) {
     showToast(`Kunne ikke opdatere listen: ${error.message}`);
     return;
   }
+  if (!data?.some(deleted => deleted.id === id)) {
+    showToast("Varen blev ikke slettet. Kontrollér adgang til indkøbslisten, og prøv igen.");
+    return;
+  }
+  items = items.filter(entry => entry.id !== id);
+  render();
 }
 
 async function setItemChecked(id, isChecked) {
@@ -1034,8 +1076,23 @@ async function changeItemCount(id, delta) {
 
 async function clearAll() {
   if (!currentList || !confirm("Tøm hele indkøbslisten?")) return;
-  const { error } = await db.from("grocery_items").delete().eq("list_id", currentList.id);
-  if (error) showToast(`Kunne ikke tømme listen: ${error.message}`);
+  const { data, error } = await db.from("grocery_items")
+    .delete()
+    .eq("list_id", currentList.id)
+    .select("id");
+  if (error) {
+    showToast(`Kunne ikke tømme listen: ${error.message}`);
+    return;
+  }
+  const deletedIds = new Set((data || []).map(item => item.id));
+  if (items.some(item => !deletedIds.has(item.id))) {
+    showToast("Listen blev ikke tømt helt. Kontrollér adgang til indkøbslisten, og prøv igen.");
+    await loadItems();
+    return;
+  }
+  items = items.filter(item => !deletedIds.has(item.id));
+  render();
+  showToast("Indkøbslisten er tømt.");
 }
 
 async function copyMarkdown() {
@@ -1116,17 +1173,19 @@ function render() {
 function renderItemRow(item) {
   const row = document.createElement("div");
   row.className = `item${item.is_checked ? " checked" : ""}`;
-  const left = document.createElement("label");
+  const left = document.createElement("div");
   left.className = "item-left";
   const checkbox = document.createElement("input");
   checkbox.type = "checkbox";
+  checkbox.id = `item-${item.id}`;
   checkbox.checked = Boolean(item.is_checked);
   checkbox.dataset.itemId = item.id;
   checkbox.setAttribute("aria-label", item.is_checked
     ? `Markér ${item.name} som ikke købt`
     : `Markér ${item.name} som købt`);
-  const name = document.createElement("span");
+  const name = document.createElement("label");
   name.className = "item-name";
+  name.htmlFor = checkbox.id;
   name.textContent = item.name;
   left.append(checkbox, name);
   const count = Number.isInteger(item.item_count) && item.item_count > 0 ? item.item_count : 1;

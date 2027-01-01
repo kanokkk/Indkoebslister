@@ -46,7 +46,7 @@
     .checked-items .category-title { color: var(--muted); }
     .item-left { display: flex; align-items: center; gap: 10px; flex: 1; flex-wrap: wrap; }
     .item-left input[type="checkbox"] { width: 22px; height: 22px; accent-color: var(--success); cursor: pointer; }
-    .item-name { font-size: 1rem; font-weight: 500; }
+    .item-left .item-name { font-size: 1rem; font-weight: 500; margin: 0; }
     .item-count { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
     .item-count button { width: 32px; height: 32px; padding: 0; background: #e5e7eb; color: var(--text); font-size: 1.1rem; }
     .item-count button:disabled { opacity: 0.45; }
@@ -224,6 +224,6 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="supabase-config.js"></script>
-  <script src="app.js?v=16"></script>
+  <script src="app.js?v=17"></script>
 </body>
 </html>
